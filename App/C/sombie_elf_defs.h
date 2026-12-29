@@ -2,6 +2,8 @@
 #define SOMBIE_ELF_DEFS_H
 #include <stdint.h>
 #define EI_NIDENT 16
+#define EI_CLASS 4
+#define EI_DATA 5
 #define ELFMAG "\177ELF"
 #define SELFMAG 4
 #define ELFCLASS64 2
