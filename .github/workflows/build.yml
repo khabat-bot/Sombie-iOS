@@ -18,7 +18,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache SDL3 iOS libraries
+        id: cache-sdl3
+        uses: actions/cache@v4
+        with:
+          path: deps/sdl3
+          key: sdl3-ios-${{ runner.os }}-${{ runner.arch }}-${{ env.SDL3_COMMIT }}-${{ hashFiles('scripts/build-sdl3-ios.sh') }}
+
       - name: Checkout SDL3 ${{ env.SDL3_TAG }}
+        if: steps.cache-sdl3.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p .build
@@ -29,6 +37,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SDL3_COMMIT"
 
       - name: Build SDL3 static library for iOS
+        if: steps.cache-sdl3.outputs.cache-hit != 'true'
         run: ./scripts/build-sdl3-ios.sh "$PWD/.build/SDL3" "$PWD/deps/sdl3"
 
       - uses: actions/upload-artifact@v4
@@ -37,7 +46,15 @@ jobs:
           path: deps/sdl3
           if-no-files-found: error
 
+      - name: Cache wgpu-native iOS libraries
+        id: cache-wgpu
+        uses: actions/cache@v4
+        with:
+          path: deps/wgpu
+          key: wgpu-ios-${{ runner.os }}-${{ runner.arch }}-${{ env.WGPU_NATIVE_COMMIT }}-${{ env.WGPU_HEADERS_COMMIT }}-${{ hashFiles('scripts/build-wgpu-ios.sh') }}
+
       - name: Checkout wgpu-native ${{ env.WGPU_NATIVE_TAG }}
+        if: steps.cache-wgpu.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           rm -rf .build/wgpu-native
@@ -49,16 +66,19 @@ jobs:
           test "$(git -C ffi/webgpu-headers rev-parse HEAD)" = "$WGPU_HEADERS_COMMIT"
 
       - name: Install Rust toolchain and iOS targets
+        if: steps.cache-wgpu.outputs.cache-hit != 'true'
         run: |
           rustup toolchain install 1.93 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           rustup default 1.93
 
       - uses: Swatinem/rust-cache@v2
+        if: steps.cache-wgpu.outputs.cache-hit != 'true'
         with:
           workspaces: .build/wgpu-native -> target
           key: wgpu-ios-${{ env.WGPU_NATIVE_COMMIT }}
 
       - name: Build wgpu-native static library for iOS
+        if: steps.cache-wgpu.outputs.cache-hit != 'true'
         run: ./scripts/build-wgpu-ios.sh "$PWD/.build/wgpu-native" "$PWD/deps/wgpu"
 
       - uses: actions/upload-artifact@v4

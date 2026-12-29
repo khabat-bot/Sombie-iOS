@@ -12,3 +12,5 @@ SDL3 is built with `scripts/build-sdl3-ios.sh` as a static library (`libSDL3.a`)
 wgpu-native is built with `scripts/build-wgpu-ios.sh` with `--no-default-features --features metal,wgsl` as a static library (`libwgpu_native.a`).
 
 The app build job downloads both artifacts and assembles them under `Deps/` for XcodeGen.
+
+The same workflow runs the simulator unit tests in `Tests/`, builds the unsigned device app and publishes `Sombie-unsigned.ipa` as the `sombie-unsigned-ipa` artifact. [ios-app.md](ios-app.md) describes what the app does with the libraries.

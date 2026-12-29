@@ -2,6 +2,7 @@
 #define SOMBIE_INTERNAL_H
 
 #include "sombie.h"
+#include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>

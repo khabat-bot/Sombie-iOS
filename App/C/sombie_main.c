@@ -5,6 +5,7 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#define SDL_MAIN_HANDLED
 #include <SDL3/SDL_main.h>
 
 #if defined(__APPLE__)
