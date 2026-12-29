@@ -1,0 +1,136 @@
+name: Build libraries and app
+
+on:
+  push:
+    branches: [main, 'agentastic/**']
+  workflow_dispatch:
+
+env:
+  SDL3_COMMIT: 8d604353a53853fa56d1bdce0363535605ca868f
+  SDL3_TAG: release-3.2.14
+  WGPU_NATIVE_COMMIT: 6aed50955d934ac36049ba8d002034841633ae02
+  WGPU_NATIVE_TAG: v29.0.1.1
+  WGPU_HEADERS_COMMIT: 673658bc2bd70ec39fc55ebe6bb0173cf6d0a603
+
+jobs:
+  sdl3:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout SDL3 ${{ env.SDL3_TAG }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/SDL3
+          git clone --filter=blob:none --no-checkout https://github.com/libsdl-org/SDL.git /tmp/SDL3
+          cd /tmp/SDL3
+          git checkout "$SDL3_COMMIT"
+          test "$(git rev-parse HEAD)" = "$SDL3_COMMIT"
+      - name: Build SDL3 static library for iOS
+        run: ./scripts/build-sdl3-ios.sh /tmp/SDL3 "$PWD/sdl3-out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdl3-ios
+          path: sdl3-out
+          if-no-files-found: error
+
+  wgpu:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout wgpu-native ${{ env.WGPU_NATIVE_TAG }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/wgpu-native
+          git clone --filter=blob:none https://github.com/gfx-rs/wgpu-native.git /tmp/wgpu-native
+          cd /tmp/wgpu-native
+          git checkout "$WGPU_NATIVE_COMMIT"
+          git submodule update --init --depth 1 ffi/webgpu-headers
+          test "$(git rev-parse HEAD)" = "$WGPU_NATIVE_COMMIT"
+          test "$(git -C ffi/webgpu-headers rev-parse HEAD)" = "$WGPU_HEADERS_COMMIT"
+      - name: Install Rust toolchain and iOS targets
+        run: |
+          rustup toolchain install 1.93 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
+          rustup default 1.93
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: /tmp/wgpu-native -> target
+          key: wgpu-ios-${{ env.WGPU_NATIVE_COMMIT }}
+      - name: Build wgpu-native static library for iOS
+        run: ./scripts/build-wgpu-ios.sh /tmp/wgpu-native "$PWD/wgpu-out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wgpu-ios
+          path: wgpu-out
+          if-no-files-found: error
+
+  app:
+    needs: [sdl3, wgpu]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdl3-ios
+          path: deps/sdl3
+      - uses: actions/download-artifact@v4
+        with:
+          name: wgpu-ios
+          path: deps/wgpu
+      - name: Assemble Deps
+        run: |
+          set -euo pipefail
+          mkdir -p Deps/include Deps/ios Deps/sim
+          cp -R deps/sdl3/include/* Deps/include/
+          cp -R deps/wgpu/include/* Deps/include/
+          cp deps/sdl3/ios/libSDL3.a Deps/ios/
+          cp deps/sdl3/sim/libSDL3.a Deps/sim/
+          cp deps/wgpu/ios/libwgpu_native.a Deps/ios/
+          cp deps/wgpu/sim/libwgpu_native.a Deps/sim/
+          ls -la Deps/include Deps/ios Deps/sim
+          ls -la Deps/include/SDL3 | head -20
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Run simulator tests
+        run: |
+          set -euo pipefail
+          UDID="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ {print $2; exit}')"
+          test -n "$UDID"
+          echo "Using simulator $UDID"
+          mkdir -p build-sim
+          set +e
+          xcodebuild -project Sombie.xcodeproj -scheme Sombie -configuration Debug -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build-sim test 2>&1 | tee build-sim/test.log
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "===== test failure details ====="
+            grep -n -E "error:|failed|FAILED|Failing tests|Crash|SIGABRT|SIGSEGV|SIGILL|BUILD FAILED" build-sim/test.log | tail -n 160 || true
+            echo "===== end details ====="
+          fi
+          exit "$status"
+      - name: Build device app (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project Sombie.xcodeproj -scheme Sombie -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+      - name: Check bundle and package IPA
+        run: |
+          set -euo pipefail
+          APP=build/Build/Products/Release-iphoneos/Sombie.app
+          test -x "$APP/Sombie"
+          plutil -lint "$APP/Info.plist"
+          if find "$APP" -name '*.so' -o -name '*.xapk' | grep -q .; then
+            echo "unexpected game files in bundle"
+            find "$APP" -name '*.so' -o -name '*.xapk'
+            exit 1
+          fi
+          rm -rf Payload Sombie-unsigned.ipa
+          mkdir Payload
+          cp -R "$APP" Payload/
+          zip -qry Sombie-unsigned.ipa Payload
+          unzip -l Sombie-unsigned.ipa | tail -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sombie-unsigned-ipa
+          path: Sombie-unsigned.ipa
+          if-no-files-found: error
