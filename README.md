@@ -8,14 +8,14 @@ This project brings the free Android build to the iPhone. It is separate from TM
 
 ## Status
 
-Step 1 of 6. Nothing is built yet. This page is updated as the steps finish.
+Steps 1 and 2 of 6 are done. Nothing is built yet. This page is updated as the steps finish.
 
 ## Steps
 
 ### 1. Get the bits
 
-- [ ] Download the free Android APK (package `sombie.app`, arm64-v8a, about 306 MB, Android 7 or newer).
-- [ ] Unpack it and put the files in the repo notes.
+- [x] Download the free Android APK (package `sombie.app`, arm64-v8a, about 306 MB, Android 7 or newer).
+- [x] Unpack it and put the files in the repo notes.
 
 The APK is free, so no purchase is needed.
 
@@ -23,9 +23,9 @@ The APK is free, so no purchase is needed.
 
 Goal: know what the game asks the system for.
 
-- [ ] List the native `.so` files and what they link against: libc (bionic), Vulkan or OpenGL ES, audio, storage, logging.
-- [ ] Check the size of the Java part and what it does: activity, input, billing, storage, Google Play services.
-- [ ] Log the imports the game calls.
+- [x] List the native `.so` files and what they link against: libc (bionic), Vulkan or OpenGL ES, audio, storage, logging.
+- [x] Check the size of the Java part and what it does: activity, input, billing, storage, Google Play services.
+- [x] Log the imports the game calls.
 
 Done when we have the list of Android calls and know if the graphics use Vulkan or GLES.
 
@@ -64,3 +64,4 @@ The Windows and Linux builds are 64-bit x86, so they would need a full PC emulat
 ## Log
 
 - 2026-12-29: repo created, plan written.
+- 2026-12-29: Steps 1 and 2 done. Got `sombie.app` 1.0.0-alpha29 (versionCode 93) base + arm64 split from AndroidPot (APKPure returned 403). Unpacked. Findings in [docs/apk-map.md](docs/apk-map.md): native libs are `libmain.so`, `libwgpu_native.so`, `libSDL3.so`, `libc++_shared.so`; WebGPU through wgpu 29.0.3 over Vulkan (dlopen `libvulkan.so`), with GLES fallback; Java is 8.8 MB DEX but the app code is 35 classes (0.2%), the rest is AndroidX/Kotlin/Play libraries.
