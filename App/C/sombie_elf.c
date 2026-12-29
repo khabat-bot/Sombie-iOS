@@ -9,9 +9,18 @@
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
 #else
 #include <dlfcn.h>
 #endif
+
+static void sombie_flush_icache(void *start, size_t len) {
+#if defined(__APPLE__)
+    sys_icache_invalidate(start, len);
+#else
+    __builtin___clear_cache((char *)start, (char *)start + len);
+#endif
+}
 
 #ifndef R_AARCH64_ABS64
 #define R_AARCH64_ABS64 257
@@ -137,11 +146,7 @@ static uintptr_t make_unresolved_stub(const char *name) {
     memcpy(p + 16, &handler, sizeof(handler));
     g_stub_names[g_stub_count++] = name; // name belongs to a loaded strtab; kept alive
     g_stub_used += 24;
-#if defined(__APPLE__)
-    __builtin___clear_cache((char *)p, (char *)p + 24);
-#else
-    __builtin___clear_cache((char *)p, (char *)p + 24);
-#endif
+    sombie_flush_icache(p, 24);
     return (uintptr_t)p;
 }
 
@@ -559,6 +564,7 @@ int sombie_elf_relocate(sombie_elf *e, char *err, size_t errlen) {
                 sombie_log("[elf] %s: mprotect(0x%zx..0x%zx) prot=%d failed: %s", e->name,
                            i * e->page_size, j * e->page_size, mp, strerror(errno));
             }
+            if (mp & PROT_EXEC) sombie_flush_icache(e->map + i * e->page_size, (j - i) * e->page_size);
             i = j;
         }
         free(prot);
