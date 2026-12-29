@@ -8,6 +8,8 @@
 #if !TARGET_OS_SIMULATOR
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <mach/mach.h>
+#include <mach/vm_map.h>
 // libSystem's csops; the header is not available on every iOS SDK.
 extern int csops(int pid, unsigned int ops, void *useraddr, size_t usersize);
 #define SOMBIE_CS_OPS_STATUS 0u
@@ -104,6 +106,53 @@ int sombie_jit26_begin(void) {
     g_jit26_detached = 0;
     sombie_log("[jit26] debugger attached; using the universal JIT script protocol");
     return 1;
+}
+
+int sombie_jit26_is_active(void) {
+    return g_jit26_active && !g_jit26_detached;
+}
+
+void *sombie_jit26_alloc_dual(size_t len, void **out_rw) {
+    if (out_rw) *out_rw = NULL;
+    if (!sombie_jit26_is_active() || len == 0) return NULL;
+    void *rx = jit26_prepare_region(NULL, len);
+    if (!rx) {
+        sombie_log("[jit26] fresh allocation failed (len %zu)", len);
+        return NULL;
+    }
+#if defined(__APPLE__) && !TARGET_OS_SIMULATOR
+    vm_address_t rw = 0;
+    vm_prot_t cur = VM_PROT_NONE, max = VM_PROT_NONE;
+    kern_return_t kr = vm_remap(mach_task_self(), &rw, (vm_size_t)len, 0, VM_FLAGS_ANYWHERE,
+                                mach_task_self(), (vm_address_t)rx, FALSE, &cur, &max, VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS) {
+        sombie_log("[jit26] vm_remap(%zu) failed: %d", len, (int)kr);
+        return NULL;
+    }
+    kr = vm_protect(mach_task_self(), rw, (vm_size_t)len, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+    if (kr != KERN_SUCCESS) {
+        sombie_log("[jit26] vm_protect(RW) failed: %d", (int)kr);
+        vm_deallocate(mach_task_self(), rw, (vm_size_t)len);
+        return NULL;
+    }
+    if (out_rw) *out_rw = (void *)rw;
+    sombie_log("[jit26] allocated rx=%p rw=%p len=%zu", rx, (void *)rw, len);
+    return rx;
+#else
+    if (out_rw) *out_rw = rx;
+    return rx;
+#endif
+}
+
+void sombie_jit26_free_dual(void *rx, void *rw, size_t len) {
+#if defined(__APPLE__) && !TARGET_OS_SIMULATOR
+    if (rx && rw && rx != rw) {
+        vm_deallocate(mach_task_self(), (vm_address_t)rw, (vm_size_t)len);
+        vm_deallocate(mach_task_self(), (vm_address_t)rx, (vm_size_t)len);
+    }
+#else
+    (void)rx; (void)rw; (void)len;
+#endif
 }
 
 void *sombie_jit26_prepare(void *addr, size_t len) {

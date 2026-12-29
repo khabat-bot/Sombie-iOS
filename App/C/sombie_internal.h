@@ -61,6 +61,9 @@ void *sombie_resolve_symbol(const char *name, int *out_weak);
 int sombie_jit26_txm_present(void);
 int sombie_jit26_begin(void);
 void *sombie_jit26_prepare(void *addr, size_t len);
+void *sombie_jit26_alloc_dual(size_t len, void **out_rw);
+void sombie_jit26_free_dual(void *rx, void *rw, size_t len);
+int sombie_jit26_is_active(void);
 void sombie_jit26_detach(void);
 
 // Bionic shim

@@ -149,6 +149,8 @@ void sombie_android_set_abort_message(const char *msg) {
 
 int sombie___system_property_get(const char *name, char *value) {
     if (!name || !value) return 0;
+    static int logged;
+    if (!logged) { logged = 1; sombie_log("[shim] __system_property_get(%s)", name); }
     const char *v = "";
     if (strcmp(name, "ro.build.version.sdk") == 0) v = "33";
     else if (strcmp(name, "ro.build.version.release") == 0) v = "13";
@@ -163,6 +165,8 @@ int sombie___system_property_get(const char *name, char *value) {
 }
 
 unsigned long sombie_getauxval(unsigned long type) {
+    static int logged;
+    if (!logged) { logged = 1; sombie_log("[shim] getauxval(%lu)", type); }
     switch (type) {
         case 6: return 4096; // AT_PAGESZ
         case 16: return (1u << 1) | (1u << 7) | (1u << 8) | (1u << 9); // AT_HWCAP (ASIMD etc)

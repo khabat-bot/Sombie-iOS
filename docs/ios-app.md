@@ -47,7 +47,7 @@ The Xcode project is generated with XcodeGen from `project.yml`. `scripts/build-
 
 ## JIT script on iOS 26 (LiveContainer and StikDebug)
 
-On iOS 26 and newer, A15/M2 and newer devices (TXM) need a JIT script for executable memory. The app implements StikDebug's `universal.js` JIT26 protocol: it waits for the debugger, calls the `JIT26PrepareRegion` breakpoint for each executable page it maps, and calls `JIT26Detach` after the libraries are mapped, before running their initializers.
+On iOS 26 and newer, A15/M2 and newer devices (TXM) need a JIT script for executable memory. The app implements StikDebug's `universal.js` JIT26 protocol: it waits for the debugger, asks it for a prepared executable region for each library and the stub page through `JIT26PrepareRegion`, writes the image through a writable alias, and calls `JIT26Detach` after the libraries are mapped, before running their initializers.
 
 Using LiveContainer:
 

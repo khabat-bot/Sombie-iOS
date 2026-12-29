@@ -61,7 +61,9 @@ struct sombie_elf {
     uint8_t *file;
     size_t file_size;
     uint8_t *map;
+    uint8_t *exec_map;
     size_t map_size;
+    int dual_mapped;
     uintptr_t load_bias;
     uintptr_t min_vaddr;
     uintptr_t max_vaddr;
@@ -93,6 +95,10 @@ struct sombie_elf {
     int relocated;
 };
 
+static uint8_t *elf_write_ptr(sombie_elf *e, uint64_t vaddr) {
+    return e->map + (uintptr_t)(vaddr - e->min_vaddr);
+}
+
 #define MAX_OBJECTS 8
 static sombie_elf *g_objects[MAX_OBJECTS];
 static int g_object_count;
@@ -101,24 +107,36 @@ static void *g_extra_ctx;
 static int g_logged_unresolved;
 static int g_unresolved_count;
 
-// Unresolved symbol stubs: a small writable+executable page with 24-byte stubs.
-static uint8_t *g_stub_page;
+// Unresolved symbol stubs: a small page with 24-byte stubs.
+static uint8_t *g_stub_rw;
+static uint8_t *g_stub_rx;
 static size_t g_stub_used;
 static const char *g_stub_names[256];
 static int g_stub_count;
 
 static void write_log_stub_page(void) {
-    if (g_stub_page) return;
+    if (g_stub_rx) return;
     long ps = sysconf(_SC_PAGESIZE);
     if (ps <= 0) ps = 16384;
-    g_stub_page = (uint8_t *)mmap(NULL, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC,
-                                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (g_stub_page == MAP_FAILED) {
-        sombie_log("[elf] unresolved-symbol stub page mmap failed: %s", strerror(errno));
-        g_stub_page = NULL;
-    } else {
-        sombie_jit26_prepare(g_stub_page, (size_t)ps);
+    if (sombie_jit26_is_active()) {
+        void *rw = NULL;
+        void *rx = sombie_jit26_alloc_dual((size_t)ps, &rw);
+        if (!rx || !rw) {
+            sombie_log("[elf] unresolved-symbol stub page allocation failed");
+            return;
+        }
+        g_stub_rw = (uint8_t *)rw;
+        g_stub_rx = (uint8_t *)rx;
+        return;
     }
+    uint8_t *page = (uint8_t *)mmap(NULL, (size_t)ps, PROT_READ | PROT_WRITE | PROT_EXEC,
+                                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (page == MAP_FAILED) {
+        sombie_log("[elf] unresolved-symbol stub page mmap failed: %s", strerror(errno));
+        return;
+    }
+    g_stub_rw = page;
+    g_stub_rx = page;
 }
 
 static void unresolved_called(uint32_t idx) {
@@ -129,11 +147,12 @@ static void unresolved_called(uint32_t idx) {
 }
 
 static uintptr_t make_unresolved_stub(const char *name) {
-    if (!g_stub_page) write_log_stub_page();
-    if (!g_stub_page || g_stub_count >= (int)SOMBIE_ARRAY_LEN(g_stub_names)) return 0;
+    if (!g_stub_rx) write_log_stub_page();
+    if (!g_stub_rx || g_stub_count >= (int)SOMBIE_ARRAY_LEN(g_stub_names)) return 0;
     size_t idx = (size_t)g_stub_count;
     if (g_stub_used + 24 > 16384) return 0;
-    uint8_t *p = g_stub_page + g_stub_used;
+    uint8_t *p = g_stub_rw + g_stub_used;
+    uint8_t *xp = g_stub_rx + g_stub_used;
     uint32_t lo = (uint32_t)(idx & 0xffff);
     uint32_t hi = (uint32_t)((idx >> 16) & 0xffff);
     uint32_t ins0 = 0xD2800000u | (lo << 5);            // movz x0, #lo
@@ -148,8 +167,8 @@ static uintptr_t make_unresolved_stub(const char *name) {
     memcpy(p + 16, &handler, sizeof(handler));
     g_stub_names[g_stub_count++] = name; // name belongs to a loaded strtab; kept alive
     g_stub_used += 24;
-    sombie_flush_icache(p, 24);
-    return (uintptr_t)p;
+    sombie_flush_icache(xp, 24);
+    return (uintptr_t)xp;
 }
 
 void sombie_bionic_set_resolver(sombie_sym_fn fn, void *ctx) {
@@ -158,7 +177,7 @@ void sombie_bionic_set_resolver(sombie_sym_fn fn, void *ctx) {
 }
 
 int sombie_elf_init_resolver(void) {
-    if (g_stub_page) return 0;
+    if (g_stub_rx) return 0;
     write_log_stub_page();
     return 0;
 }
@@ -369,18 +388,31 @@ sombie_elf *sombie_elf_load(const char *path, const char *name, char *err, size_
     e->min_vaddr = min_v;
     e->max_vaddr = max_v;
     e->map_size = (size_t)(max_v - min_v);
-    e->map = (uint8_t *)mmap(NULL, e->map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (e->map == MAP_FAILED) {
-        e->map = NULL;
-        set_err(err, errlen, "%s: mmap %zu failed: %s", path, e->map_size, strerror(errno));
-        goto fail;
+    if (sombie_jit26_is_active()) {
+        void *rw = NULL;
+        void *rx = sombie_jit26_alloc_dual(e->map_size, &rw);
+        if (!rx || !rw) {
+            set_err(err, errlen, "%s: JIT26 allocation of %zu bytes failed", path, e->map_size);
+            goto fail;
+        }
+        e->map = (uint8_t *)rw;
+        e->exec_map = (uint8_t *)rx;
+        e->dual_mapped = 1;
+    } else {
+        e->map = (uint8_t *)mmap(NULL, e->map_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (e->map == MAP_FAILED) {
+            e->map = NULL;
+            set_err(err, errlen, "%s: mmap %zu failed: %s", path, e->map_size, strerror(errno));
+            goto fail;
+        }
+        e->exec_map = e->map;
     }
-    e->load_bias = (uintptr_t)e->map - e->min_vaddr;
+    e->load_bias = (uintptr_t)e->exec_map - e->min_vaddr;
 
     for (int i = 0; i < e->phnum; i++) {
         const Elf64_Phdr *ph = &e->phdrs[i];
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
-        uint8_t *dst = (uint8_t *)(e->load_bias + ph->p_vaddr);
+        uint8_t *dst = elf_write_ptr(e, ph->p_vaddr);
         if (ph->p_filesz) memcpy(dst, e->file + ph->p_offset, ph->p_filesz);
         if (ph->p_memsz > ph->p_filesz) memset(dst + ph->p_filesz, 0, ph->p_memsz - ph->p_filesz);
     }
@@ -449,7 +481,7 @@ static void apply_rela(sombie_elf *e, const Elf64_Rela *table, size_t bytes, cha
         const Elf64_Rela *r = &table[i];
         uint32_t type = (uint32_t)ELF64_R_TYPE(r->r_info);
         uint32_t symidx = (uint32_t)ELF64_R_SYM(r->r_info);
-        uintptr_t place = e->load_bias + r->r_offset;
+        uint8_t *place = elf_write_ptr(e, r->r_offset);
         if (type == 0) continue;
         uintptr_t value = 0;
         if (type == R_AARCH64_RELATIVE) {
@@ -562,13 +594,14 @@ int sombie_elf_relocate(sombie_elf *e, char *err, size_t errlen) {
             if (prot[i] & 2) mp |= PROT_WRITE;
             if (prot[i] & 4) mp |= PROT_EXEC;
             if (mp == 0) mp = PROT_READ;
-            if (mprotect(e->map + i * e->page_size, (j - i) * e->page_size, mp) != 0) {
+            uint8_t *prot_base = e->dual_mapped ? e->exec_map : e->map;
+            if (mprotect(prot_base + i * e->page_size, (j - i) * e->page_size, mp) != 0) {
                 sombie_log("[elf] %s: mprotect(0x%zx..0x%zx) prot=%d failed: %s", e->name,
                            i * e->page_size, j * e->page_size, mp, strerror(errno));
             }
             if (mp & PROT_EXEC) {
-                sombie_flush_icache(e->map + i * e->page_size, (j - i) * e->page_size);
-                sombie_jit26_prepare(e->map + i * e->page_size, (j - i) * e->page_size);
+                sombie_flush_icache(prot_base + i * e->page_size, (j - i) * e->page_size);
+                if (!e->dual_mapped) sombie_jit26_prepare(prot_base + i * e->page_size, (j - i) * e->page_size);
             }
             i = j;
         }
@@ -631,7 +664,11 @@ void sombie_elf_free(sombie_elf *e) {
             }
         }
     }
-    if (e->map) munmap(e->map, e->map_size);
+    if (e->dual_mapped) {
+        sombie_jit26_free_dual(e->exec_map, e->map, e->map_size);
+    } else if (e->map) {
+        munmap(e->map, e->map_size);
+    }
     free(e->phdrs);
     free(e->phdrs_copy);
     free(e->exports);
@@ -678,8 +715,8 @@ int sombie_dladdr(const void *addr, void *info_out) {
     uintptr_t a = (uintptr_t)addr;
     for (int i = 0; i < g_object_count; i++) {
         sombie_elf *e = g_objects[i];
-        if (!e || !e->map) continue;
-        if (a >= (uintptr_t)e->map && a < (uintptr_t)e->map + e->map_size) {
+        if (!e || !e->exec_map) continue;
+        if (a >= (uintptr_t)e->exec_map && a < (uintptr_t)e->exec_map + e->map_size) {
             out->dli_fname = e->path;
             out->dli_fbase = (void *)e->load_bias;
             out->dli_sname = NULL;

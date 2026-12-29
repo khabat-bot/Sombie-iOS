@@ -53,7 +53,14 @@ int sombie_exec_probe(char *msg, size_t msglen) {
             munmap(p, (size_t)ps);
             return 0;
         }
-        sombie_jit26_prepare(p, (size_t)ps);
+        void *rw = NULL;
+        void *rx = sombie_jit26_alloc_dual((size_t)ps, &rw);
+        if (!rx || !rw) {
+            if (msg) snprintf(msg, msglen, "TXM JIT: debugger allocation failed");
+            munmap(p, (size_t)ps);
+            return 0;
+        }
+        sombie_jit26_free_dual(rx, rw, (size_t)ps);
     }
 #if defined(__APPLE__) && TARGET_OS_SIMULATOR
     // Safe to execute on the simulator; on device we avoid executing the probe
