@@ -57,6 +57,12 @@ void sombie_elf_free(sombie_elf *e);
 void sombie_elf_register_global(sombie_elf *e);
 void *sombie_resolve_symbol(const char *name, int *out_weak);
 
+// iOS 26 TXM JIT script protocol
+int sombie_jit26_txm_present(void);
+int sombie_jit26_begin(void);
+void *sombie_jit26_prepare(void *addr, size_t len);
+void sombie_jit26_detach(void);
+
 // Bionic shim
 void sombie_bionic_init(const char *game_dir, const char *storage_dir);
 void sombie_bionic_set_resolver(sombie_sym_fn fn, void *ctx);

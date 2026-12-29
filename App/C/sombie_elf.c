@@ -116,6 +116,8 @@ static void write_log_stub_page(void) {
     if (g_stub_page == MAP_FAILED) {
         sombie_log("[elf] unresolved-symbol stub page mmap failed: %s", strerror(errno));
         g_stub_page = NULL;
+    } else {
+        sombie_jit26_prepare(g_stub_page, (size_t)ps);
     }
 }
 
@@ -564,7 +566,10 @@ int sombie_elf_relocate(sombie_elf *e, char *err, size_t errlen) {
                 sombie_log("[elf] %s: mprotect(0x%zx..0x%zx) prot=%d failed: %s", e->name,
                            i * e->page_size, j * e->page_size, mp, strerror(errno));
             }
-            if (mp & PROT_EXEC) sombie_flush_icache(e->map + i * e->page_size, (j - i) * e->page_size);
+            if (mp & PROT_EXEC) {
+                sombie_flush_icache(e->map + i * e->page_size, (j - i) * e->page_size);
+                sombie_jit26_prepare(e->map + i * e->page_size, (j - i) * e->page_size);
+            }
             i = j;
         }
         free(prot);

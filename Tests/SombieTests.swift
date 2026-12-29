@@ -18,4 +18,5 @@ final class SombieTests: XCTestCase {
     func testPthreadAndErrno() { _run(sombie_test_pthread_and_errno, name: "pthread/errno") }
     func testZipImport() { _run(sombie_test_zip_import, name: "zip import") }
     func testExecProbe() { _run(sombie_test_exec_probe, name: "exec probe") }
+    func testJit26() { _run(sombie_test_jit26, name: "jit26") }
 }

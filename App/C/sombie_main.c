@@ -46,14 +46,27 @@ int sombie_exec_probe(char *msg, size_t msglen) {
         munmap(p, (size_t)ps);
         return 0;
     }
+    int txm = sombie_jit26_txm_present();
+    if (txm) {
+        if (!sombie_jit26_begin()) {
+            if (msg) snprintf(msg, msglen, "TXM device: StikDebug with the universal.js JIT script is not attached");
+            munmap(p, (size_t)ps);
+            return 0;
+        }
+        sombie_jit26_prepare(p, (size_t)ps);
+    }
 #if defined(__APPLE__) && TARGET_OS_SIMULATOR
     // Safe to execute on the simulator; on device we avoid executing the probe
     // page so the app gets a chance to show an alert when JIT is not enabled.
     ((void (*)(void))p)();
 #endif
     munmap(p, (size_t)ps);
-    if (msg) snprintf(msg, msglen, "anonymous executable memory OK (page %ld, simulator=%d)",
+    if (msg) {
+        if (txm) snprintf(msg, msglen, "anonymous executable memory OK (page %ld, simulator=%d, TXM JIT ready)",
+                          ps, sombie_ios_is_device() ? 0 : 1);
+        else snprintf(msg, msglen, "anonymous executable memory OK (page %ld, simulator=%d)",
                       ps, sombie_ios_is_device() ? 0 : 1);
+    }
     return 1;
 }
 
@@ -64,6 +77,11 @@ int sombie_run_game(const char *root_dir, const char *storage_dir,
     if (log_path && *log_path) sombie_set_log_path(log_path);
     sombie_log("[main] ==== Sombie iOS loader starting ====");
     sombie_log("[main] root=%s device=%d", root_dir, sombie_ios_is_device());
+
+    if (!sombie_jit26_begin()) {
+        set_err(err, errlen, "iOS 26 TXM JIT is not attached. In LiveContainer select universal.js as the JIT launch Script and launch with JIT.");
+        return -1;
+    }
 
     char game_dir[PATH_MAX], lib_dir[PATH_MAX];
     sombie_join_path(game_dir, sizeof(game_dir), root_dir, "game");
@@ -96,17 +114,18 @@ int sombie_run_game(const char *root_dir, const char *storage_dir,
     sombie_join_path(path, sizeof(path), lib_dir, "libc++_shared.so");
     sombie_log("[main] loading %s", path);
     sombie_elf *cxx = sombie_elf_load(path, "libc++_shared.so", err, errlen);
-    if (!cxx) return -1;
+    if (!cxx) { sombie_jit26_detach(); return -1; }
     sombie_elf_register_global(cxx);
-    if (sombie_elf_relocate(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared relocation failed"); return -1; }
-    if (sombie_elf_run_init(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared init failed"); return -1; }
+    if (sombie_elf_relocate(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared relocation failed"); sombie_jit26_detach(); return -1; }
+    if (sombie_elf_run_init(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared init failed"); sombie_jit26_detach(); return -1; }
 
     sombie_join_path(path, sizeof(path), lib_dir, "libmain.so");
     sombie_log("[main] loading %s", path);
     sombie_elf *mainlib = sombie_elf_load(path, "libmain.so", err, errlen);
-    if (!mainlib) return -1;
+    if (!mainlib) { sombie_jit26_detach(); return -1; }
     sombie_elf_register_global(mainlib);
-    if (sombie_elf_relocate(mainlib, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libmain relocation failed"); return -1; }
+    if (sombie_elf_relocate(mainlib, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libmain relocation failed"); sombie_jit26_detach(); return -1; }
+    sombie_jit26_detach();
     if (sombie_elf_run_init(mainlib, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libmain init failed"); return -1; }
 
     sombie_jni_prepare_start();

@@ -134,7 +134,7 @@ final class LauncherModel: ObservableObject {
         let probeText = String(cString: probeMsg)
         if probeOK == 0 {
             alertTitle = "StikDebug needed"
-            alertMessage = "The game code needs executable memory. \(probeText).\n\nTurn StikDebug on (with the debugger attached to Sombie) and try again."
+            alertMessage = "The game code needs executable memory. \(probeText).\n\nTurn StikDebug on with the debugger attached to Sombie. On iOS 26+ (A15/M2 or newer), also select universal.js as the JIT launch Script in LiveContainer or StikDebug, then try again."
             showAlert = true
             return
         }

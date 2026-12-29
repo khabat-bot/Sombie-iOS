@@ -28,6 +28,15 @@ int sombie_test_shim_tables(void) {
     return 0;
 }
 
+int sombie_test_jit26(void) {
+    if (sombie_jit26_txm_present()) FAILF("simulator should not report TXM");
+    char marker = 0;
+    if (sombie_jit26_prepare(&marker, sizeof(marker)) != &marker) FAILF("jit26 prepare passthrough failed");
+    sombie_jit26_detach();
+    g_fail[0] = 0;
+    return 0;
+}
+
 int sombie_test_exec_probe(void) {
     char msg[256] = {0};
     int ok = sombie_exec_probe(msg, sizeof(msg));

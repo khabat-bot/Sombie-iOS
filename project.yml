@@ -35,6 +35,7 @@ targets:
       - sdk: CoreVideo.framework
       - sdk: CoreMedia.framework
       - sdk: CoreBluetooth.framework
+      - sdk: IOKit.framework
     info:
       path: App/Info.plist
       properties:

@@ -45,10 +45,23 @@ Set `SOMBIE_STDERR_LOGS=1` (for example in the Xcode scheme) to also write loade
 
 The Xcode project is generated with XcodeGen from `project.yml`. `scripts/build-sdl3-ios.sh` and `scripts/build-wgpu-ios.sh` build the two static libraries for device and simulator; `.github/workflows/build.yml` builds them on a macOS runner, runs the simulator unit tests in `Tests/`, builds the unsigned device app and publishes `Sombie-unsigned.ipa` as the `sombie-unsigned-ipa` workflow artifact. See [libs.md](libs.md) for the pinned library commits.
 
+## JIT script on iOS 26 (LiveContainer and StikDebug)
+
+On iOS 26 and newer, A15/M2 and newer devices (TXM) need a JIT script for executable memory. The app implements StikDebug's `universal.js` JIT26 protocol: it waits for the debugger, calls the `JIT26PrepareRegion` breakpoint for each executable page it maps, and calls `JIT26Detach` after the libraries are mapped, before running their initializers.
+
+Using LiveContainer:
+
+1. Download `universal.js` from the StikDebug repository (`StikDebug/Scripts/universal.js`). The StikDebug app also keeps its scripts in `On My iPhone/iPad > StikDebug > scripts`.
+2. In LiveContainer's global Settings > JIT, choose StikDebug (or StikDebug (Another LiveContainer) if StikDebug is installed inside LiveContainer).
+3. Hold Sombie > Settings, turn on Launch with JIT, tap the JIT launch Script row and pick `universal.js`.
+4. Keep LocalDevVPN connected and launch Sombie from LiveContainer.
+
+If StikDebug is installed inside LiveContainer, convert it to a shared app and keep another LiveContainer instance free to run it. On iOS 18 and earlier, no script is needed; StikDebug attaching is enough.
+
 ## On the phone
 
 1. Download `Sombie-unsigned.ipa` from the `sombie-unsigned-ipa` artifact of a successful `Build libraries and app` run.
 2. Sideload it with a free Apple ID.
-3. Turn StikDebug on for Sombie, with the debugger attached, so the app can map executable memory.
+3. Turn StikDebug on for Sombie, with the debugger attached, so the app can map executable memory. On iOS 26+ with A15/M2 or newer (iPhone 15 and later), also select `universal.js` as the JIT launch Script in LiveContainer or StikDebug; see the section above. In LiveContainer, enable Fix File Picker in Sombie's settings if the import picker does not open.
 4. Put the Sombie XAPK on the phone, tap Import XAPK and pick it.
 5. Tap Start Sombie. Use the Log button to read the loader and game logs, and Share to send them.
