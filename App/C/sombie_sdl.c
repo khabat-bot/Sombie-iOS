@@ -90,6 +90,14 @@ static SDL_Window *sombie_SDL_CreateWindow(const char *title, int w, int h, SDL_
     return win;
 }
 
+static SDL_IOStream *sombie_SDL_IOFromFile(const char *file, const char *mode) {
+    char pb[PATH_MAX];
+    const char *mapped = sombie_remap_game_path(file, pb, sizeof(pb));
+    SDL_IOStream *s = SDL_IOFromFile(mapped, mode);
+    if (!s) sombie_log("[sdl] SDL_IOFromFile failed: %s", file ? file : "");
+    return s;
+}
+
 static void *sombie_SDL_GetPointerProperty(SDL_PropertiesID props, const char *name, void *default_value) {
     if (name && strcmp(name, "SDL.window.android.window") == 0) {
         if (g_anative.metal_layer) return &g_anative;
@@ -194,7 +202,7 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_HasClipboardText),
     SREAL(SDL_HasKeyboard),
     SREAL(SDL_HideCursor),
-    SREAL(SDL_IOFromFile),
+    SFN("SDL_IOFromFile", sombie_SDL_IOFromFile),
     SFN("SDL_Init", sombie_SDL_Init),
     SREAL(SDL_InitHapticRumble),
     SREAL(SDL_InitSubSystem),

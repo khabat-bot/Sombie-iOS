@@ -21,6 +21,8 @@
 #include <stdarg.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
+#include <zlib.h>
+#include <math.h>
 
 #if defined(__APPLE__)
 #include <sys/param.h>
@@ -227,16 +229,18 @@ ssize_t sombie___write_chk(int fd, const void *buf, size_t count, size_t buf_siz
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-size_t sombie___fread_chk(void *buf, size_t buf_size, size_t size, size_t count, FILE *fp) {
-    if (size && count > buf_size / size) sombie_log("[shim] __fread_chk overflow");
-    size_t r = fread(buf, size, count, map_file(fp));
-    if (ferror(map_file(fp))) sync_bionic_errno_from_darwin();
+size_t sombie___fread_chk(void *buf, size_t size, size_t count, FILE *fp, size_t bos) {
+    if (size && count > bos / size) sombie_log("[shim] __fread_chk overflow: %zu*%zu > %zu", size, count, bos);
+    FILE *df = map_file(fp);
+    size_t r = fread(buf, size, count, df);
+    if (ferror(df)) sync_bionic_errno_from_darwin();
     return r;
 }
-size_t sombie___fwrite_chk(const void *buf, size_t buf_size, size_t size, size_t count, FILE *fp) {
-    if (size && count > buf_size / size) sombie_log("[shim] __fwrite_chk overflow");
-    size_t r = fwrite(buf, size, count, map_file(fp));
-    if (ferror(map_file(fp))) sync_bionic_errno_from_darwin();
+size_t sombie___fwrite_chk(const void *buf, size_t size, size_t count, FILE *fp, size_t bos) {
+    if (size && count > bos / size) sombie_log("[shim] __fwrite_chk overflow: %zu*%zu > %zu", size, count, bos);
+    FILE *df = map_file(fp);
+    size_t r = fwrite(buf, size, count, df);
+    if (ferror(df)) sync_bionic_errno_from_darwin();
     return r;
 }
 int sombie___vsnprintf_chk(char *dst, size_t size, int flags, size_t dst_size, const char *fmt, va_list ap) {
@@ -250,6 +254,7 @@ int sombie___vsnprintf_chk(char *dst, size_t size, int flags, size_t dst_size, c
 // ---------------------------------------------------------------------------
 
 FILE *sombie_fopen(const char *path, const char *mode) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     FILE *f = fopen(path, mode);
     if (!f) sync_bionic_errno_from_darwin();
     return f;
@@ -357,8 +362,10 @@ int sombie_swprintf(wchar_t *dst, size_t n, const wchar_t *fmt, ...) {
 int sombie_fputwc(wint_t c, FILE *f) { return fputwc(c, map_file(f)); }
 wint_t sombie_getwc(FILE *f) { return getwc(map_file(f)); }
 wint_t sombie_ungetwc(wint_t c, FILE *f) { return ungetwc(c, map_file(f)); }
-int sombie_remove(const char *p) { int r = remove(p); if (r != 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_rename(const char *a, const char *b) { int r = rename(a, b); if (r != 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_remove(const char *p) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = remove(p); if (r != 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_rename(const char *a, const char *b) {
+    char pa[PATH_MAX], pb[PATH_MAX]; a = sombie_remap_game_path(a, pa, sizeof(pa)); b = sombie_remap_game_path(b, pb, sizeof(pb)); int r = rename(a, b); if (r != 0) sync_bionic_errno_from_darwin(); return r; }
 FILE *sombie_fopen64(const char *path, const char *mode) { return sombie_fopen(path, mode); }
 
 // ---------------------------------------------------------------------------
@@ -406,6 +413,7 @@ static int darwin_flags_to_bionic(int dflags) {
 }
 
 int sombie_open(const char *path, int flags, ...) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     mode_t mode = 0;
     if (flags & (0x40 | 0x410000)) {
         va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap);
@@ -415,6 +423,7 @@ int sombie_open(const char *path, int flags, ...) {
     return r;
 }
 int sombie_openat(int dirfd, const char *path, int flags, ...) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     mode_t mode = 0;
     if (flags & (0x40 | 0x410000)) {
         va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap);
@@ -439,11 +448,16 @@ int sombie_dup(int fd) { int r = dup(fd); if (r < 0) sync_bionic_errno_from_darw
 int sombie_fsync(int fd) { int r = fsync(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_fdatasync(int fd) { int r = fdatasync(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_ftruncate(int fd, off_t len) { int r = ftruncate(fd, len); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_truncate(const char *p, off_t len) { int r = truncate(p, len); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_mkdir(const char *p, mode_t m) { int r = mkdir(p, m); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_rmdir(const char *p) { int r = rmdir(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_unlink(const char *p) { int r = unlink(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_truncate(const char *p, off_t len) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = truncate(p, len); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_mkdir(const char *p, mode_t m) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = mkdir(p, m); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_rmdir(const char *p) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = rmdir(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_unlink(const char *p) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = unlink(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_unlinkat(int dirfd, const char *p, int flags) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb));
     int dfd = dirfd;
 #if defined(__APPLE__)
     if (dfd == -100) dfd = AT_FDCWD;
@@ -456,9 +470,11 @@ int sombie_unlinkat(int dirfd, const char *p, int flags) {
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-int sombie_chmod(const char *p, mode_t m) { int r = chmod(p, m); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_chmod(const char *p, mode_t m) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = chmod(p, m); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_fchmod(int fd, mode_t m) { int r = fchmod(fd, m); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_fchmodat(int dirfd, const char *p, mode_t m, int flags) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb));
     int dfd = dirfd;
 #if defined(__APPLE__)
     if (dfd == -100) dfd = AT_FDCWD;
@@ -470,7 +486,8 @@ int sombie_fchmodat(int dirfd, const char *p, mode_t m, int flags) {
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-int sombie_chdir(const char *p) { int r = chdir(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_chdir(const char *p) {
+    char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = chdir(p); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 char *sombie_getcwd(char *buf, size_t size) {
     if (!buf) {
         size_t cap = size ? size : PATH_MAX;
@@ -483,6 +500,7 @@ char *sombie_getcwd(char *buf, size_t size) {
     return r;
 }
 char *sombie_realpath(const char *path, char *resolved) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     char *r;
     int allocated = 0;
     if (!resolved) {
@@ -497,11 +515,15 @@ char *sombie_realpath(const char *path, char *resolved) {
     }
     return r;
 }
-ssize_t sombie_readlink(const char *path, char *buf, size_t sz) { ssize_t r = readlink(path, buf, sz); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_symlink(const char *a, const char *b) { int r = symlink(a, b); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_link(const char *a, const char *b) { int r = link(a, b); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+ssize_t sombie_readlink(const char *path, char *buf, size_t sz) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb)); ssize_t r = readlink(path, buf, sz); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_symlink(const char *a, const char *b) {
+    char pa[PATH_MAX], pb[PATH_MAX]; a = sombie_remap_game_path(a, pa, sizeof(pa)); b = sombie_remap_game_path(b, pb, sizeof(pb)); int r = symlink(a, b); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_link(const char *a, const char *b) {
+    char pa[PATH_MAX], pb[PATH_MAX]; a = sombie_remap_game_path(a, pa, sizeof(pa)); b = sombie_remap_game_path(b, pb, sizeof(pb)); int r = link(a, b); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_mkstemp(char *tmpl) { int r = mkstemp(tmpl); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_utimensat(int dirfd, const char *path, const struct timespec times[2], int flags) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     int dfd = dirfd;
 #if defined(__APPLE__)
     if (dfd == -100) dfd = AT_FDCWD;
@@ -628,6 +650,7 @@ static void fill_bionic_stat(sombie_bionic_stat *out, const struct stat *st) {
 }
 
 int sombie_stat(const char *path, void *buf) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     struct stat st;
     int r = stat(path, &st);
     if (r != 0) { sync_bionic_errno_from_darwin(); return -1; }
@@ -636,6 +659,7 @@ int sombie_stat(const char *path, void *buf) {
 }
 
 int sombie_lstat(const char *path, void *buf) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     struct stat st;
     int r = lstat(path, &st);
     if (r != 0) { sync_bionic_errno_from_darwin(); return -1; }
@@ -666,6 +690,7 @@ typedef struct {
 } sombie_dirstream;
 
 DIR *sombie_opendir(const char *path) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     DIR *d = opendir(path);
     if (!d) { sync_bionic_errno_from_darwin(); return NULL; }
     sombie_dirstream *s = (sombie_dirstream *)calloc(1, sizeof(*s));
@@ -739,6 +764,7 @@ typedef struct {
 } sombie_bionic_statvfs;
 
 int sombie_statvfs(const char *path, void *buf) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     struct statvfs sv;
 #if defined(__APPLE__)
     // macOS has statvfs; fall back to statfs if it is missing.
@@ -780,6 +806,7 @@ int sombie_statvfs(const char *path, void *buf) {
 }
 
 long sombie_pathconf(const char *path, int name) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     int dname = name;
 #if defined(__APPLE__)
     switch (name) {
@@ -1326,7 +1353,7 @@ static long current_bionic_tid(void) {
     pthread_threadid_np(NULL, &tid);
     return (long)(uint32_t)tid;
 #else
-    return (long)syscall(SYS_gettid);
+    return (long)(intptr_t)pthread_self();
 #endif
 }
 
@@ -1946,6 +1973,25 @@ void sombie_bionic_init(const char *game_dir, const char *storage_dir) {
     if (game_dir) snprintf(g_game_dir, sizeof(g_game_dir), "%s", game_dir);
     if (storage_dir) snprintf(g_storage_dir, sizeof(g_storage_dir), "%s", storage_dir);
 }
+const char *sombie_remap_game_path(const char *path, char *buf, size_t buflen) {
+    if (!path || !*path) return path;
+    const char *suffix = NULL;
+    static const char k1[] = "/data/data/sombie.app/files";
+    static const char k2[] = "/data/user/0/sombie.app/files";
+    if (strncmp(path, k1, sizeof(k1) - 1) == 0) suffix = path + sizeof(k1) - 1;
+    else if (strncmp(path, k2, sizeof(k2) - 1) == 0) suffix = path + sizeof(k2) - 1;
+    else if (strncmp(path, "/data/user/", 11) == 0) {
+        const char *q = strstr(path + 11, "/sombie.app/files");
+        if (q) suffix = q + (sizeof("/sombie.app/files") - 1);
+    }
+    if (!suffix) return path;
+    if (*suffix != '/' && *suffix != 0) return path;
+    const char *root = sombie_bionic_game_dir();
+    if (!root || !*root) return path;
+    snprintf(buf, buflen, "%s%s", root, suffix);
+    return buf;
+}
+
 void sombie_bionic_android_main_ready(void) {}
 
 // Android window functions live in sombie_sdl.c.
@@ -1961,6 +2007,9 @@ void sombie_ANativeWindow_setBuffersGeometry(void *w, int width, int height, int
 // ---------------------------------------------------------------------------
 // Shim symbol table
 // ---------------------------------------------------------------------------
+
+static void sombie_sincos(double x, double *s, double *c) { if (s) *s = sin(x); if (c) *c = cos(x); }
+static void sombie_sincosf(float x, float *s, float *c) { if (s) *s = sinf(x); if (c) *c = cosf(x); }
 
 #define FN(ext, impl) { ext, (void *)(impl), 0 }
 #define DATA(ext, addr) { ext, (void *)(addr), 1 }
@@ -2221,6 +2270,17 @@ static const shim_sym g_shim_syms[] = {
     FN("sem_trywait", sombie_sem_trywait),
     FN("sem_timedwait", sombie_sem_timedwait),
     FN("sem_getvalue", sombie_sem_getvalue),
+
+    // math / zlib fallbacks
+    FN("sincos", sombie_sincos),
+    FN("sincosf", sombie_sincosf),
+    FN("inflateInit_", inflateInit_),
+    FN("inflateInit2_", inflateInit2_),
+    FN("inflate", inflate),
+    FN("inflateEnd", inflateEnd),
+    FN("deflateInit2_", deflateInit2_),
+    FN("deflate", deflate),
+    FN("deflateEnd", deflateEnd),
 
     // dlfcn
     FN("dlopen", sombie_bionic_dlopen),

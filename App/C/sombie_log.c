@@ -35,15 +35,10 @@ void sombie_log_raw(const char *text, size_t len) {
         ssize_t r = write(g_log_fd, text, len);
         (void)r;
     }
-#ifdef __APPLE__
     if (getenv("SOMBIE_STDERR_LOGS")) {
         ssize_t r = write(2, text, len);
         (void)r;
     }
-#else
-    ssize_t r = write(2, text, len);
-    (void)r;
-#endif
     pthread_mutex_unlock(&g_log_lock);
 }
 

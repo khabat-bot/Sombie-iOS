@@ -496,6 +496,20 @@ int sombie_import_xapk(const char *xapk_path, const char *root_dir,
     if (extract_tree(base, "assets/", tmp_game, &done, total, cb, ctx, "Extracting game assets...", err, errlen) != 0) goto fail;
     if (extract_tree(split, "lib/arm64-v8a/", tmp_lib, &done, total, cb, ctx, "Extracting game libraries...", err, errlen) != 0) goto fail;
 
+    // The game compares manifest.installed.txt against manifest.txt and skips
+    // its own extraction when they match. Make the pre-extracted copy current.
+    {
+        char src_manifest[PATH_MAX], dst_installed[PATH_MAX];
+        sombie_join_path(src_manifest, sizeof(src_manifest), tmp_game, "manifest.txt");
+        sombie_join_path(dst_installed, sizeof(dst_installed), tmp_game, "manifest.installed.txt");
+        if (sombie_file_exists(src_manifest)) {
+            if (sombie_copy_file(src_manifest, dst_installed) != 0) {
+                set_err(err, errlen, "cannot write manifest.installed.txt");
+                goto fail;
+            }
+        }
+    }
+
     // Verify the essential files are present.
     const char *required_game[] = { "manifest.txt", "shaders/scene3d.wgsl", NULL };
     for (int i = 0; required_game[i]; i++) {

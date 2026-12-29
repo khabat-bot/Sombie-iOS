@@ -65,6 +65,7 @@ void sombie_android_native_window_set_layer(void *layer_handle, int width, int h
 int sombie_android_native_window_width(void);
 int sombie_android_native_window_height(void);
 const char *sombie_bionic_game_dir(void);
+const char *sombie_remap_game_path(const char *path, char *buf, size_t buflen);
 void sombie_bionic_set_data_dir(const char *dir);
 
 // SDL compat + table
