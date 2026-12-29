@@ -81,6 +81,7 @@ void *sombie_jni_lookup(const char *name, int *is_weak);
 void sombie_jni_prepare_start(void);
 
 // Audio
+void *sombie_audio_lookup(const char *name);
 typedef void *(*sombie_dlsym_fn)(void *handle, const char *name);
 void *sombie_bionic_dlopen(const char *name, int flags);
 void *sombie_bionic_dlsym(void *handle, const char *name);

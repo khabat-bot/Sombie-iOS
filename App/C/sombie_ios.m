@@ -75,7 +75,7 @@ void *sombie_ios_make_metal_layer(void *uiwindow_handle) {
         return NULL;
     }
     __block SombieMetalView *mv = nil;
-    void (^make)(void) = ^{ MU_SOMBIE_MAKE:;
+    void (^make)(void) = ^{
         mv = [[SombieMetalView alloc] initWithFrame:root.bounds];
         for (UIView *sub in root.subviews) {
             if ([sub isKindOfClass:[SombieMetalView class]]) { [sub removeFromSuperview]; break; }

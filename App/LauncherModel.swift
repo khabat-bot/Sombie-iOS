@@ -40,7 +40,11 @@ final class LauncherModel: ObservableObject {
     func refreshState() {
         let rootPath = rootURL.path
         var buf = [CChar](repeating: 0, count: 128)
-        let ok = rootPath.withCString { sombie_game_imported($0, &buf, buf.count) }
+        let ok: Int32 = rootPath.withCString { rp in
+            buf.withUnsafeMutableBufferPointer { bp in
+                sombie_game_imported(rp, bp.baseAddress, bp.count)
+            }
+        }
         imported = ok != 0
         if imported {
             version = String(cString: buf)
@@ -95,7 +99,9 @@ final class LauncherModel: ObservableObject {
                 root.withCString { rootPath in
                     logPath.withCString { lp in
                         sombie_set_log_path(lp)
-                        return sombie_import_xapk(xapkPath, rootPath, importProgressCallback, ctx, &errBuf, errBuf.count)
+                        return errBuf.withUnsafeMutableBufferPointer { eb in
+                            sombie_import_xapk(xapkPath, rootPath, importProgressCallback, ctx, eb.baseAddress, eb.count)
+                        }
                     }
                 }
             }
@@ -122,7 +128,9 @@ final class LauncherModel: ObservableObject {
     func startGame() {
         guard imported, !gameRunning else { return }
         var probeMsg = [CChar](repeating: 0, count: 512)
-        let probeOK = sombie_exec_probe(&probeMsg, probeMsg.count)
+        let probeOK: Int32 = probeMsg.withUnsafeMutableBufferPointer { bp in
+            sombie_exec_probe(bp.baseAddress, bp.count)
+        }
         let probeText = String(cString: probeMsg)
         if probeOK == 0 {
             alertTitle = "StikDebug needed"
@@ -143,7 +151,9 @@ final class LauncherModel: ObservableObject {
             let rc: Int32 = root.withCString { rp in
                 gamePath.withCString { gp in
                     logPath.withCString { lp in
-                        sombie_run_game(rp, gp, lp, &errBuf, errBuf.count)
+                        errBuf.withUnsafeMutableBufferPointer { eb in
+                            sombie_run_game(rp, gp, lp, eb.baseAddress, eb.count)
+                        }
                     }
                 }
             }

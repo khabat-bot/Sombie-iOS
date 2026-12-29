@@ -45,7 +45,7 @@ int sombie_test_jni_table(void) {
     void **tbl = *(void ***)env;
     void *(*GetObjectClass)(void *, void *) = (void *(*)(void *, void *))tbl[31];
     void *(*GetMethodID)(void *, void *, const char *, const char *) = (void *(*)(void *, void *, const char *, const char *))tbl[33];
-    void *(*CallObjectMethod)(void *, void *, void *, ...) = (void *(*)(void *, void *, void *, ...))tbl[61];
+    void *(*CallObjectMethod)(void *, void *, void *, ...) = (void *(*)(void *, void *, void *, ...))tbl[34];
     const char *(*GetStringUTFChars)(void *, void *, unsigned char *) = (const char *(*)(void *, void *, unsigned char *))tbl[169];
     void *cls = GetObjectClass(env, sombie_jni_activity());
     if (!cls) FAILF("GetObjectClass returned null");
@@ -114,20 +114,20 @@ int sombie_test_elf_loader(void) {
     // Program headers at 64
     // PH0: text load vaddr 0 offset 0 filesz/memsz 0x200 flags R|X
     P32(64 + 0, 1); P32(64 + 4, 5); P64(64 + 8, 0); P64(64 + 16, 0); P64(64 + 24, 0);
-    P64(64 + 32, 0x200); P64(64 + 40, 0x200); P64(64 + 48, 0x1000);
+    P64(64 + 32, 0x400); P64(64 + 40, 0x400); P64(64 + 48, 0x1000);
     // PH1: data load vaddr 0x4000 offset 0x4000 filesz 0x300 memsz 0x1000 flags R|W
     P32(64 + 56 + 0, 1); P32(64 + 56 + 4, 6); P64(64 + 56 + 8, 0x4000); P64(64 + 56 + 16, 0x4000); P64(64 + 56 + 24, 0x4000);
     P64(64 + 56 + 32, 0x300); P64(64 + 56 + 40, 0x1000); P64(64 + 56 + 48, 0x1000);
     // PH2: dynamic vaddr 0x4000 offset 0x4000 filesz 0xb0 flags R|W
-    P32(112 + 0, 2); P32(112 + 4, 6); P64(112 + 8, 0x4000); P64(112 + 16, 0x4000); P64(112 + 24, 0x4000);
-    P64(112 + 32, 0xb0); P64(112 + 40, 0xb0); P64(112 + 48, 8);
-    // code
-    P32(0x000, 0x52800540u); // mov w0, #42
-    P32(0x004, 0xD65F03C0u); // ret
-    P32(0x008, 0x58000089u); // ldr x9, [pc, #16] -> literal at 0x18
-    P32(0x00c, 0x528009AAu); // mov w10, #77
-    P32(0x010, 0xB900012Au); // str w10, [x9]
-    P32(0x014, 0xD65F03C0u); // ret
+    P32(176 + 0, 2); P32(176 + 4, 6); P64(176 + 8, 0x4000); P64(176 + 16, 0x4000); P64(176 + 24, 0x4000);
+    P64(176 + 32, 0xb0); P64(176 + 40, 0xb0); P64(176 + 48, 8);
+    // code at 0x200 (after the ELF header)
+    P32(0x200, 0x52800540u); // mov w0, #42
+    P32(0x204, 0xD65F03C0u); // ret
+    P32(0x208, 0x58000089u); // ldr x9, [pc, #16] -> literal at 0x218
+    P32(0x20c, 0x528009AAu); // mov w10, #77
+    P32(0x210, 0xB900012Au); // str w10, [x9]
+    P32(0x214, 0xD65F03C0u); // ret
     // dynamic at 0x4000
     struct { int64_t tag; uint64_t val; } dyns[] = {
         { 4, 0x4160 },   // DT_HASH
@@ -151,7 +151,7 @@ int sombie_test_elf_loader(void) {
     P32(0x4100 + 24 + 0, 1);    // st_name -> "answer"
     img[0x4100 + 24 + 4] = 0x12; // GLOBAL FUNC
     *(uint16_t *)(img + 0x4100 + 24 + 6) = 1;
-    P64(0x4100 + 24 + 8, 0x0);
+    P64(0x4100 + 24 + 8, 0x200);
     P64(0x4100 + 24 + 16, 8);
     P32(0x4100 + 48 + 0, 8);    // st_name -> "mydata"
     img[0x4100 + 48 + 4] = 0x11; // GLOBAL OBJECT
@@ -165,8 +165,8 @@ int sombie_test_elf_loader(void) {
     P32(0x416c, 0); P32(0x4170, 0); P32(0x4174, 0);
     // relocations at 0x4180 (4 entries)
     const uint64_t R_ABS64 = 257, R_GLOB_DAT = 1025, R_JUMP_SLOT = 1026, R_RELATIVE = 1027;
-    P64(0x4180, 0x18); P64(0x4180 + 8, (2ull << 32) | R_ABS64); P64(0x4180 + 16, 0);
-    P64(0x4180 + 24, 0x4200); P64(0x4180 + 32, (0ull << 32) | R_RELATIVE); P64(0x4180 + 40, 8);
+    P64(0x4180, 0x218); P64(0x4180 + 8, (2ull << 32) | R_ABS64); P64(0x4180 + 16, 0);
+    P64(0x4180 + 24, 0x4200); P64(0x4180 + 32, (0ull << 32) | R_RELATIVE); P64(0x4180 + 40, 0x208);
     P64(0x4180 + 48, 0x4208); P64(0x4180 + 56, (1ull << 32) | R_JUMP_SLOT); P64(0x4180 + 64, 0);
     P64(0x4180 + 72, 0x4218); P64(0x4180 + 80, (2ull << 32) | R_GLOB_DAT); P64(0x4180 + 88, 0);
 
