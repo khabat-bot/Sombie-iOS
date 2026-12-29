@@ -1,6 +1,6 @@
 #define _GNU_SOURCE
 #include "sombie_internal.h"
-#include <elf.h>
+#include "sombie_elf_defs.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/mman.h>

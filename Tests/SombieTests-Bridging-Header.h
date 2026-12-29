@@ -1,6 +1,5 @@
 #ifndef SOMBIE_TESTS_BRIDGING_HEADER_H
 #define SOMBIE_TESTS_BRIDGING_HEADER_H
-#include "../App/C/sombie_internal.h"
 
 int sombie_test_shim_tables(void);
 int sombie_test_elf_loader(void);
