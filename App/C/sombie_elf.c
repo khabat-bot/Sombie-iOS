@@ -597,10 +597,13 @@ int sombie_elf_run_init(sombie_elf *e, char *err, size_t errlen) {
         for (size_t i = 0; i < n; i++) {
             uintptr_t fn = e->init_array[i];
             if (fn) {
+                sombie_log("[elf] %s init %zu/%zu at 0x%llx", e->name, i + 1, n, (unsigned long long)fn);
                 void (*f)(void) = (void (*)(void))fn;
                 f();
             }
         }
+        sombie_log("[elf] initializers done for %s", e->name);
+        sombie_log_flush();
     }
     (void)err; (void)errlen;
     return 0;

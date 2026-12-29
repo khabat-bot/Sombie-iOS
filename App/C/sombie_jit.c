@@ -25,10 +25,16 @@ int sombie_jit26_txm_present(void) {
     if (g_txm_checked) return g_txm_present;
     g_txm_checked = 1;
     io_registry_entry_t memory_map = IORegistryEntryFromPath(0, "IODeviceTree:/chosen/memory-map");
-    if (memory_map == IO_OBJECT_NULL) return 0;
-    CFTypeRef keys = IORegistryEntryCreateCFProperty(memory_map, CFSTR("keys"), kCFAllocatorDefault, 0);
+    if (memory_map == IO_OBJECT_NULL) {
+        sombie_log("[jit26] chosen/memory-map entry not found");
+        return 0;
+    }
+    CFTypeRef keys = IORegistryEntryCreateCFProperty(memory_map, CFSTR("IORegistryEntryPropertyKeys"), kCFAllocatorDefault, 0);
     IOObjectRelease(memory_map);
-    if (!keys) return 0;
+    if (!keys) {
+        sombie_log("[jit26] chosen/memory-map keys missing");
+        return 0;
+    }
     if (CFGetTypeID(keys) == CFArrayGetTypeID()) {
         CFArrayRef array = (CFArrayRef)keys;
         CFIndex count = CFArrayGetCount(array);
@@ -42,6 +48,7 @@ int sombie_jit26_txm_present(void) {
         }
     }
     CFRelease(keys);
+    sombie_log("[jit26] TXM present=%d", g_txm_present);
     return g_txm_present;
 #else
     return 0;
@@ -95,7 +102,7 @@ int sombie_jit26_begin(void) {
     }
     g_jit26_active = 1;
     g_jit26_detached = 0;
-    sombie_log("[jit26] TXM present, debugger attached; using the universal JIT script protocol");
+    sombie_log("[jit26] debugger attached; using the universal JIT script protocol");
     return 1;
 }
 
