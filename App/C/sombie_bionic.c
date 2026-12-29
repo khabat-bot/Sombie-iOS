@@ -446,7 +446,15 @@ int sombie_pipe(int fds[2]) { int r = pipe(fds); if (r != 0) sync_bionic_errno_f
 int sombie_dup2(int oldfd, int newfd) { int r = dup2(oldfd, newfd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_dup(int fd) { int r = dup(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_fsync(int fd) { int r = fsync(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
-int sombie_fdatasync(int fd) { int r = fdatasync(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
+int sombie_fdatasync(int fd) {
+#if defined(__APPLE__)
+    int r = fsync(fd);
+#else
+    int r = fdatasync(fd);
+#endif
+    if (r < 0) sync_bionic_errno_from_darwin();
+    return r;
+}
 int sombie_ftruncate(int fd, off_t len) { int r = ftruncate(fd, len); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 int sombie_truncate(const char *p, off_t len) {
     char pb[PATH_MAX]; p = sombie_remap_game_path(p, pb, sizeof(pb)); int r = truncate(p, len); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
