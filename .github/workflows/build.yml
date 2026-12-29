@@ -13,69 +13,60 @@ env:
   WGPU_HEADERS_COMMIT: 673658bc2bd70ec39fc55ebe6bb0173cf6d0a603
 
 jobs:
-  sdl3:
+  build:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+
       - name: Checkout SDL3 ${{ env.SDL3_TAG }}
         run: |
           set -euo pipefail
-          rm -rf /tmp/SDL3
-          git clone --filter=blob:none --no-checkout https://github.com/libsdl-org/SDL.git /tmp/SDL3
-          cd /tmp/SDL3
+          mkdir -p .build
+          rm -rf .build/SDL3
+          git clone --filter=blob:none --no-checkout https://github.com/libsdl-org/SDL.git .build/SDL3
+          cd .build/SDL3
           git checkout "$SDL3_COMMIT"
           test "$(git rev-parse HEAD)" = "$SDL3_COMMIT"
+
       - name: Build SDL3 static library for iOS
-        run: ./scripts/build-sdl3-ios.sh /tmp/SDL3 "$PWD/sdl3-out"
+        run: ./scripts/build-sdl3-ios.sh "$PWD/.build/SDL3" "$PWD/deps/sdl3"
+
       - uses: actions/upload-artifact@v4
         with:
           name: sdl3-ios
-          path: sdl3-out
+          path: deps/sdl3
           if-no-files-found: error
 
-  wgpu:
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
       - name: Checkout wgpu-native ${{ env.WGPU_NATIVE_TAG }}
         run: |
           set -euo pipefail
-          rm -rf /tmp/wgpu-native
-          git clone --filter=blob:none https://github.com/gfx-rs/wgpu-native.git /tmp/wgpu-native
-          cd /tmp/wgpu-native
+          rm -rf .build/wgpu-native
+          git clone --filter=blob:none https://github.com/gfx-rs/wgpu-native.git .build/wgpu-native
+          cd .build/wgpu-native
           git checkout "$WGPU_NATIVE_COMMIT"
           git submodule update --init --depth 1 ffi/webgpu-headers
           test "$(git rev-parse HEAD)" = "$WGPU_NATIVE_COMMIT"
           test "$(git -C ffi/webgpu-headers rev-parse HEAD)" = "$WGPU_HEADERS_COMMIT"
+
       - name: Install Rust toolchain and iOS targets
         run: |
           rustup toolchain install 1.93 --profile minimal --target aarch64-apple-ios,aarch64-apple-ios-sim
           rustup default 1.93
+
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: /tmp/wgpu-native -> target
+          workspaces: .build/wgpu-native -> target
           key: wgpu-ios-${{ env.WGPU_NATIVE_COMMIT }}
+
       - name: Build wgpu-native static library for iOS
-        run: ./scripts/build-wgpu-ios.sh /tmp/wgpu-native "$PWD/wgpu-out"
+        run: ./scripts/build-wgpu-ios.sh "$PWD/.build/wgpu-native" "$PWD/deps/wgpu"
+
       - uses: actions/upload-artifact@v4
         with:
           name: wgpu-ios
-          path: wgpu-out
+          path: deps/wgpu
           if-no-files-found: error
 
-  app:
-    needs: [sdl3, wgpu]
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: sdl3-ios
-          path: deps/sdl3
-      - uses: actions/download-artifact@v4
-        with:
-          name: wgpu-ios
-          path: deps/wgpu
       - name: Assemble Deps
         run: |
           set -euo pipefail
@@ -88,10 +79,13 @@ jobs:
           cp deps/wgpu/sim/libwgpu_native.a Deps/sim/
           ls -la Deps/include Deps/ios Deps/sim
           ls -la Deps/include/SDL3 | head -20
+
       - name: Install XcodeGen
         run: brew install xcodegen
+
       - name: Generate Xcode project
         run: xcodegen generate
+
       - name: Run simulator tests
         run: |
           set -euo pipefail
@@ -109,10 +103,12 @@ jobs:
             echo "===== end details ====="
           fi
           exit "$status"
+
       - name: Build device app (unsigned)
         run: |
           set -o pipefail
           xcodebuild -project Sombie.xcodeproj -scheme Sombie -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
       - name: Check bundle and package IPA
         run: |
           set -euo pipefail
@@ -129,6 +125,7 @@ jobs:
           cp -R "$APP" Payload/
           zip -qry Sombie-unsigned.ipa Payload
           unzip -l Sombie-unsigned.ipa | tail -5
+
       - uses: actions/upload-artifact@v4
         with:
           name: sombie-unsigned-ipa
