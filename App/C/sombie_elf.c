@@ -416,6 +416,27 @@ sombie_elf *sombie_elf_load(const char *path, const char *name, char *err, size_
         if (ph->p_filesz) memcpy(dst, e->file + ph->p_offset, ph->p_filesz);
         if (ph->p_memsz > ph->p_filesz) memset(dst + ph->p_filesz, 0, ph->p_memsz - ph->p_filesz);
     }
+#if defined(__APPLE__) && defined(__aarch64__)
+    // Darwin keeps CPU info in TPIDR_EL0 and the thread-local block in
+    // TPIDRRO_EL0. Android code (libmain) reads its stack guard from
+    // [TPIDR_EL0, #40]; point those reads at the Darwin thread-local block.
+    size_t patched_tpidr = 0;
+    for (int i = 0; i < e->phnum; i++) {
+        const Elf64_Phdr *ph = &e->phdrs[i];
+        if (ph->p_type != PT_LOAD || !(ph->p_flags & PF_X) || ph->p_filesz < 4) continue;
+        uint8_t *seg = elf_write_ptr(e, ph->p_vaddr);
+        for (size_t off = 0; off + 4 <= (size_t)ph->p_filesz; off += 4) {
+            uint32_t insn;
+            memcpy(&insn, seg + off, sizeof(insn));
+            if ((insn & 0xFFFFFFE0u) == 0xD53BD040u) {
+                insn |= 0x20u; // mrs xN, tpidr_el0 -> mrs xN, tpidrro_el0
+                memcpy(seg + off, &insn, sizeof(insn));
+                patched_tpidr++;
+            }
+        }
+    }
+    if (patched_tpidr) sombie_log("[elf] %s: patched %zu tpidr_el0 reads", e->name, patched_tpidr);
+#endif
 
     if (dyn_phdr) {
         e->dynamic = (const Elf64_Dyn *)(e->load_bias + dyn_phdr->p_vaddr);
