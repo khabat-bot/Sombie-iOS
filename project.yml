@@ -66,7 +66,7 @@ targets:
         HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Deps/include"
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Deps/ios"
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Deps/sim"
-        OTHER_LDFLAGS: "$(inherited) -lSDL3 -lwgpu_native -lz -liconv -framework UniformTypeIdentifiers"
+        OTHER_LDFLAGS: "$(inherited) -lSDL3 -lwgpu_native -lz -liconv -framework UniformTypeIdentifiers -framework IOSurface -framework CoreText"
         TARGETED_DEVICE_FAMILY: "1"
         ENABLE_BITCODE: "NO"
         SWIFT_SUPPRESS_WARNINGS: "NO"

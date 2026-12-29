@@ -97,16 +97,16 @@ int sombie_run_game(const char *root_dir, const char *storage_dir,
     sombie_elf *cxx = sombie_elf_load(path, "libc++_shared.so", err, errlen);
     if (!cxx) return -1;
     sombie_elf_register_global(cxx);
-    if (sombie_elf_relocate(cxx, err, errlen) != 0) return -1;
-    if (sombie_elf_run_init(cxx, err, errlen) != 0) return -1;
+    if (sombie_elf_relocate(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared relocation failed"); return -1; }
+    if (sombie_elf_run_init(cxx, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libc++_shared init failed"); return -1; }
 
     sombie_join_path(path, sizeof(path), lib_dir, "libmain.so");
     sombie_log("[main] loading %s", path);
     sombie_elf *mainlib = sombie_elf_load(path, "libmain.so", err, errlen);
     if (!mainlib) return -1;
     sombie_elf_register_global(mainlib);
-    if (sombie_elf_relocate(mainlib, err, errlen) != 0) return -1;
-    if (sombie_elf_run_init(mainlib, err, errlen) != 0) return -1;
+    if (sombie_elf_relocate(mainlib, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libmain relocation failed"); return -1; }
+    if (sombie_elf_run_init(mainlib, err, errlen) != 0) { sombie_log("[main] %s", err && *err ? err : "libmain init failed"); return -1; }
 
     sombie_jni_prepare_start();
 

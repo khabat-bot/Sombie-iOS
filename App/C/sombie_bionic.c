@@ -484,12 +484,17 @@ char *sombie_getcwd(char *buf, size_t size) {
 }
 char *sombie_realpath(const char *path, char *resolved) {
     char *r;
+    int allocated = 0;
     if (!resolved) {
         resolved = (char *)malloc(PATH_MAX);
         if (!resolved) { set_bionic_errno(12); return NULL; }
+        allocated = 1;
     }
     r = realpath(path, resolved);
-    if (!r) { sync_bionic_errno_from_darwin(); if (r == NULL && resolved) free(resolved); }
+    if (!r) {
+        sync_bionic_errno_from_darwin();
+        if (allocated) free(resolved);
+    }
     return r;
 }
 ssize_t sombie_readlink(const char *path, char *buf, size_t sz) { ssize_t r = readlink(path, buf, sz); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
@@ -810,7 +815,7 @@ long sombie_sysconf(int name) {
         case 60: case 84: return sysconf(_SC_NPROCESSORS_ONLN);
         case 83: return sysconf(_SC_NPROCESSORS_CONF);
         case 85: return sysconf(_SC_PHYS_PAGES);
-        case 86: return sysconf(_SC_AVPHYS_PAGES);
+        case 86: return sysconf(_SC_PHYS_PAGES) / 2;
         default: set_bionic_errno(22); return -1;
     }
 #else
@@ -873,7 +878,7 @@ pid_t sombie_gettid(void) {
 #if defined(__APPLE__)
     uint64_t tid = 0;
     pthread_threadid_np(NULL, &tid);
-    return (pid_t)tid;
+    return (pid_t)(uint32_t)tid;
 #else
     return (pid_t)syscall(SYS_gettid);
 #endif
@@ -1319,7 +1324,7 @@ static long current_bionic_tid(void) {
 #if defined(__APPLE__)
     uint64_t tid = 0;
     pthread_threadid_np(NULL, &tid);
-    return (long)tid;
+    return (long)(uint32_t)tid;
 #else
     return (long)syscall(SYS_gettid);
 #endif
@@ -1360,7 +1365,7 @@ int sombie_pthread_create(long *thread_out, const void *attr, void *(*start)(voi
 #if defined(__APPLE__)
     uint64_t tid = 0;
     pthread_threadid_np(dt, &tid);
-    long btid = (long)tid;
+    long btid = (long)(uint32_t)tid;
     pthread_mutex_lock(&g_pt_lock);
     thread_map_add_locked(btid, dt);
     pthread_mutex_unlock(&g_pt_lock);
