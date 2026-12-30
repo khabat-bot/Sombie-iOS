@@ -23,7 +23,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: deps/sdl3
-          key: sdl3-ios-${{ runner.os }}-${{ runner.arch }}-${{ env.SDL3_COMMIT }}-${{ hashFiles('scripts/build-sdl3-ios.sh') }}
+          key: sdl3-ios-${{ runner.os }}-${{ runner.arch }}-${{ env.SDL3_COMMIT }}-${{ hashFiles('scripts/build-sdl3-ios.sh', 'scripts/sdl3-uikit-scene.patch') }}
 
       - name: Checkout SDL3 ${{ env.SDL3_TAG }}
         if: steps.cache-sdl3.outputs.cache-hit != 'true'

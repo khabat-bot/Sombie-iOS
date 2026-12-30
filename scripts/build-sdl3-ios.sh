@@ -9,6 +9,12 @@ rm -rf "$BUILD_ROOT"
 rm -rf "$OUT_DIR"
 mkdir -p "$OUT_DIR/include" "$OUT_DIR/ios" "$OUT_DIR/sim"
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PATCH_FILE="$SCRIPT_DIR/sdl3-uikit-scene.patch"
+if ! git -C "$SDL_SRC" apply --reverse --check "$PATCH_FILE" >/dev/null 2>&1; then
+  git -C "$SDL_SRC" apply "$PATCH_FILE"
+fi
+
 for entry in "iphoneos:ios" "iphonesimulator:sim"; do
   sdk="${entry%%:*}"
   slot="${entry##*:}"

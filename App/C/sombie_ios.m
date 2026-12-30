@@ -192,6 +192,14 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
     UIWindow *w = nil;
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = _sdlWindow.windowScene;
+        if (!scene) {
+            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                if ([s isKindOfClass:[UIWindowScene class]]) {
+                    scene = (UIWindowScene *)s;
+                    if (s.activationState == UISceneActivationStateForegroundActive) break;
+                }
+            }
+        }
         if (scene) w = [[UIWindow alloc] initWithWindowScene:scene];
     }
     if (!w) w = [[UIWindow alloc] initWithFrame:CGRectMake(100, 100, 2, 2)];
@@ -365,8 +373,10 @@ void sombie_ios_keyboard_before_start(void *uiwindow_handle) {
         for (UIWindow *w in wins) {
             if (w.isKeyWindow) { key = w; break; }
         }
-        sombie_log("[kbd] start: windows=%lu key=%p sdl=%p sdlKey=%d sdlHidden=%d active=%d",
+        sombie_log("[kbd] start: scenes=%lu windows=%lu key=%p sdl=%p sdlScene=%p sdlKey=%d sdlHidden=%d active=%d",
+                   (unsigned long)[UIApplication sharedApplication].connectedScenes.count,
                    (unsigned long)wins.count, (__bridge void *)key, (__bridge void *)sdl,
+                   sdl ? (__bridge void *)(sdl.windowScene) : NULL,
                    sdl ? (sdl.isKeyWindow ? 1 : 0) : -1, sdl ? (sdl.hidden ? 1 : 0) : -1,
                    [ti isActive] ? 1 : 0);
         if (![ti isActive] && sdl && !sdl.isKeyWindow) {

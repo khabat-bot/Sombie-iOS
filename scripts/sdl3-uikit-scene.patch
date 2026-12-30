@@ -1,0 +1,31 @@
+--- a/src/video/uikit/SDL_uikitwindow.m	2026-12-30 13:25:11.101072746 +0300
++++ b/src/video/uikit/SDL_uikitwindow.m	2026-12-30 13:25:26.824032633 +0300
+@@ -199,11 +199,26 @@
+ 
+         // ignore the size user requested, and make a fullscreen window
+         // !!! FIXME: can we have a smaller view?
++        UIWindowScene *targetScene = nil;
++        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
++            if ([scene isKindOfClass:[UIWindowScene class]]) {
++                targetScene = (UIWindowScene *)scene;
++                if (scene.activationState == UISceneActivationStateForegroundActive) {
++                    break;
++                }
++            }
++        }
++        UIWindow *uiwindow = nil;
++        if (targetScene) {
++            uiwindow = [[SDL_uikitwindow alloc] initWithWindowScene:targetScene];
++        }
++        if (!uiwindow) {
+ #ifdef SDL_PLATFORM_VISIONOS
+-        UIWindow *uiwindow = [[SDL_uikitwindow alloc] initWithFrame:CGRectMake(window->x, window->y, window->w, window->h)];
++            uiwindow = [[SDL_uikitwindow alloc] initWithFrame:CGRectMake(window->x, window->y, window->w, window->h)];
+ #else
+-        UIWindow *uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
++            uiwindow = [[SDL_uikitwindow alloc] initWithFrame:data.uiscreen.bounds];
+ #endif
++        }
+ 
+         // put the window on an external display if appropriate.
+ #ifndef SDL_PLATFORM_VISIONOS
