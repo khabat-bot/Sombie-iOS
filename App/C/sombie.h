@@ -51,6 +51,7 @@ void sombie_ios_set_layer_size(void *layer_handle, int width, int height);
 void sombie_ios_open_url(const char *url);
 void sombie_ios_os_log(const char *message);
 int sombie_ios_is_device(void);
+const char *sombie_ios_app_version(void);
 
 #ifdef __cplusplus
 }

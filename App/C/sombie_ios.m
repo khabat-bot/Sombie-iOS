@@ -84,6 +84,15 @@ void *sombie_ios_make_metal_layer(void *uiwindow_handle) {
         }
         [root addSubview:mv];
         [root bringSubviewToFront:mv];
+        UIWindowScene *scene = win.windowScene;
+        if (scene) {
+            for (UIWindow *other in scene.windows) {
+                if (other != win && other.windowLevel == UIWindowLevelNormal) {
+                    other.hidden = YES;
+                }
+            }
+        }
+        if (!win.isKeyWindow) [win makeKeyAndVisible];
     };
     if ([NSThread isMainThread]) make();
     else dispatch_sync(dispatch_get_main_queue(), make);
@@ -122,6 +131,14 @@ int sombie_ios_is_device(void) {
 #else
     return 1;
 #endif
+}
+
+const char *sombie_ios_app_version(void) {
+    static char buf[64];
+    NSString *v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    const char *s = v ? [v UTF8String] : NULL;
+    snprintf(buf, sizeof(buf), "%s", s ? s : "?");
+    return buf;
 }
 
 // ---- iPhone keyboard input -------------------------------------------------
@@ -203,6 +220,7 @@ static UITextField *sombie_prepare_sdl_text_field(UIWindow *sdl) {
     if (frame.size.width < 1 || frame.size.height < 1) {
         field.frame = CGRectMake(4, 4, 2, 2);
     }
+    if (field.superview) [field.superview bringSubviewToFront:field];
     return field;
 }
 
@@ -265,6 +283,11 @@ void sombie_ios_keyboard_after_start(void *uiwindow_handle) {
             if (sdl && !sdl.isKeyWindow) [sdl makeKeyAndVisible];
             BOOL ok = [field becomeFirstResponder];
             sombie_log("[kbd] SDL field becomeFirstResponder=%d", ok ? 1 : 0);
+        }
+        if (field && field.isFirstResponder) {
+            // Let UIKit and the keyboard service process the focus change before
+            // returning to the game loop.
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
         }
     });
 }

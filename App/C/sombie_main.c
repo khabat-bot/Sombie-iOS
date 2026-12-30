@@ -82,7 +82,7 @@ int sombie_run_game(const char *root_dir, const char *storage_dir,
     if (err && errlen) err[0] = 0;
     if (!root_dir) { set_err(err, errlen, "missing root dir"); return -1; }
     if (log_path && *log_path) sombie_set_log_path(log_path);
-    sombie_log("[main] ==== Sombie iOS loader starting ====");
+    sombie_log("[main] ==== Sombie iOS loader %s ====", sombie_ios_app_version());
     sombie_log("[main] root=%s device=%d", root_dir, sombie_ios_is_device());
 
     if (!sombie_jit26_begin()) {

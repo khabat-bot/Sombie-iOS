@@ -145,7 +145,7 @@ final class LauncherModel: ObservableObject {
         let root = rootURL.path
         let gamePath = gameURL.path
         let logPath = logURL.path
-        DispatchQueue.main.async { [weak self] in
+        RunLoop.main.perform { [weak self] in
             guard let self = self else { return }
             var errBuf = [CChar](repeating: 0, count: 1024)
             let rc: Int32 = root.withCString { rp in
