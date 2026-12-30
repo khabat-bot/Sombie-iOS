@@ -52,6 +52,7 @@ void sombie_ios_open_url(const char *url);
 void sombie_ios_os_log(const char *message);
 int sombie_ios_is_device(void);
 const char *sombie_ios_app_version(void);
+void sombie_ios_audio_session_activate(void);
 
 #ifdef __cplusplus
 }

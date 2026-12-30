@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 #import <objc/runtime.h>
@@ -139,6 +140,27 @@ const char *sombie_ios_app_version(void) {
     const char *s = v ? [v UTF8String] : NULL;
     snprintf(buf, sizeof(buf), "%s", s ? s : "?");
     return buf;
+}
+
+static int g_audio_session_active = 0;
+
+void sombie_ios_audio_session_activate(void) {
+    if (g_audio_session_active) return;
+    NSError *error = nil;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    if (![session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&error]) {
+        sombie_log("[audio] AVAudioSession setCategory failed: %s",
+                   error ? [[error localizedDescription] UTF8String] : "?");
+    }
+    error = nil;
+    if (![session setActive:YES error:&error]) {
+        sombie_log("[audio] AVAudioSession setActive failed: %s",
+                   error ? [[error localizedDescription] UTF8String] : "?");
+        return;
+    }
+    g_audio_session_active = 1;
+    sombie_log("[audio] AVAudioSession playback active (rate=%.0f ch=%lu)",
+               (double)session.sampleRate, (unsigned long)session.outputNumberOfChannels);
 }
 
 // ---- iPhone keyboard input -------------------------------------------------

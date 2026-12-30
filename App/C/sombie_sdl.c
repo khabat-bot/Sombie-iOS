@@ -66,6 +66,7 @@ static bool sombie_SDL_Init(SDL_InitFlags flags) {
 }
 
 static SDL_Window *sombie_SDL_CreateWindow(const char *title, int w, int h, SDL_WindowFlags flags) {
+    flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
     sombie_log("[sdl] SDL_CreateWindow(\"%s\", %d, %d, 0x%llx)", title ? title : "", w, h, (unsigned long long)flags);
     SDL_Window *win = SDL_CreateWindow(title, w, h, flags);
     if (!win) {

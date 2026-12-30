@@ -13,7 +13,7 @@
 
 typedef struct AAudioStreamBuilder AAudioStreamBuilder;
 typedef struct AAudioStream AAudioStream;
-typedef void (*AAudioStream_dataCallback)(AAudioStream *, void *, void *, int32_t);
+typedef int32_t (*AAudioStream_dataCallback)(AAudioStream *, void *, void *, int32_t);
 typedef void (*AAudioStream_errorCallback)(AAudioStream *, void *, int32_t);
 
 enum {
@@ -24,15 +24,19 @@ enum {
     SOMBIE_AAUDIO_FORMAT_PCM_I16 = 1,
     SOMBIE_AAUDIO_FORMAT_PCM_FLOAT = 2,
     SOMBIE_AAUDIO_STREAM_STATE_UNINITIALIZED = 0,
-    SOMBIE_AAUDIO_STREAM_STATE_STARTING = 1,
-    SOMBIE_AAUDIO_STREAM_STATE_STARTED = 2,
-    SOMBIE_AAUDIO_STREAM_STATE_PAUSING = 3,
-    SOMBIE_AAUDIO_STREAM_STATE_PAUSED = 4,
-    SOMBIE_AAUDIO_STREAM_STATE_STOPPING = 5,
-    SOMBIE_AAUDIO_STREAM_STATE_STOPPED = 6,
-    SOMBIE_AAUDIO_STREAM_STATE_CLOSED = 7,
-    SOMBIE_AAUDIO_STREAM_STATE_DISCONNECTED = 8,
-    SOMBIE_AAUDIO_STREAM_STATE_ERROR = 9,
+    SOMBIE_AAUDIO_STREAM_STATE_UNKNOWN = 1,
+    SOMBIE_AAUDIO_STREAM_STATE_OPEN = 2,
+    SOMBIE_AAUDIO_STREAM_STATE_STARTING = 3,
+    SOMBIE_AAUDIO_STREAM_STATE_STARTED = 4,
+    SOMBIE_AAUDIO_STREAM_STATE_PAUSING = 5,
+    SOMBIE_AAUDIO_STREAM_STATE_PAUSED = 6,
+    SOMBIE_AAUDIO_STREAM_STATE_FLUSHING = 7,
+    SOMBIE_AAUDIO_STREAM_STATE_FLUSHED = 8,
+    SOMBIE_AAUDIO_STREAM_STATE_STOPPING = 9,
+    SOMBIE_AAUDIO_STREAM_STATE_STOPPED = 10,
+    SOMBIE_AAUDIO_STREAM_STATE_CLOSING = 11,
+    SOMBIE_AAUDIO_STREAM_STATE_CLOSED = 12,
+    SOMBIE_AAUDIO_STREAM_STATE_DISCONNECTED = 13,
 };
 
 struct AAudioStreamBuilder {
@@ -66,6 +70,7 @@ struct AAudioStream {
     AudioQueueRef queue;
     AudioQueueBufferRef buffers[3];
     int bufferCount;
+    int gotCallback;
 #endif
 };
 
@@ -106,10 +111,17 @@ AAudioStreamBuilder *AAudioStreamBuilder_setUsage(AAudioStreamBuilder *b, int32_
 static void aq_fill_buffer(AAudioStream *s, AudioQueueBufferRef buf) {
     int channels = s->config.channelCount > 0 ? s->config.channelCount : 2;
     int bytesPerSample = (s->config.format == SOMBIE_AAUDIO_FORMAT_PCM_I16) ? 2 : 4;
-    int frames = (int)(buf->mAudioDataBytesCapacity / (unsigned)(channels * bytesPerSample));
+    int frames = s->config.framesPerDataCallback > 0 ? s->config.framesPerDataCallback : 192;
+    int capacityFrames = (int)(buf->mAudioDataBytesCapacity / (unsigned)(channels * bytesPerSample));
+    if (frames > capacityFrames) frames = capacityFrames;
     if (s->config.dataCallback) {
         memset(buf->mAudioData, 0, buf->mAudioDataBytesCapacity);
         s->config.dataCallback(s, s->config.userData, buf->mAudioData, frames);
+        if (!s->gotCallback) {
+            s->gotCallback = 1;
+            sombie_log("[audio] first data callback frames=%d ch=%d format=%d",
+                       frames, channels, s->config.format);
+        }
     }
     buf->mAudioDataByteSize = (UInt32)(frames * channels * bytesPerSample);
 }
@@ -149,11 +161,12 @@ int AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **out) {
         s->config.format = SOMBIE_AAUDIO_FORMAT_PCM_FLOAT;
     if (s->config.framesPerDataCallback <= 0) s->config.framesPerDataCallback = 192;
     s->isInput = (s->config.direction == SOMBIE_AAUDIO_DIRECTION_INPUT);
-    s->state = SOMBIE_AAUDIO_STREAM_STATE_STOPPED;
+    s->state = SOMBIE_AAUDIO_STREAM_STATE_OPEN;
     *out = s;
-    sombie_log("[audio] open stream %s rate=%d ch=%d format=%d frames=%d cb=%d",
+    sombie_log("[audio] open stream %s rate=%d ch=%d format=%d frames=%d cb=%d callback=%d",
                s->isInput ? "input" : "output", s->config.sampleRate, s->config.channelCount,
-               s->config.format, s->config.framesPerDataCallback, s->config.bufferCapacityInFrames);
+               s->config.format, s->config.framesPerDataCallback, s->config.bufferCapacityInFrames,
+               s->config.dataCallback ? 1 : 0);
     return aaudio_ok();
 }
 
@@ -164,6 +177,7 @@ int AAudioStream_requestStart(AAudioStream *s) {
     s->state = SOMBIE_AAUDIO_STREAM_STATE_STARTED;
 #if defined(__APPLE__)
     if (!s->isInput) {
+        sombie_ios_audio_session_activate();
         AudioStreamBasicDescription asbd;
         memset(&asbd, 0, sizeof(asbd));
         int bytesPerSample = (s->config.format == SOMBIE_AAUDIO_FORMAT_PCM_I16) ? 2 : 4;
