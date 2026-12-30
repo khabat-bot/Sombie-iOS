@@ -101,6 +101,12 @@ static void *jni_GetMethodID(void *env, void *cls, const char *name, const char 
     return NULL;
 }
 
+static void *jni_GetStaticMethodID(void *env, void *cls, const char *name, const char *sig) {
+    void *mid = jni_GetMethodID(env, cls, name, sig);
+    sombie_log("[jni] GetStaticMethodID %s%s -> %s", name ? name : "?", sig ? sig : "?", mid ? "ok" : "null");
+    return mid;
+}
+
 static void jni_ExceptionClear(void *env) { (void)env; }
 static unsigned char jni_ExceptionCheck(void *env) { (void)env; return 0; }
 static void jni_DeleteLocalRef(void *env, void *ref) { (void)env; (void)ref; }
@@ -309,7 +315,15 @@ static void dispatch_method(const fake_method *m, jvalue_compat *args, int argc,
         case M_SET_IME_TEXT: {
             fake_jarray *a = argc > 0 ? (fake_jarray *)args[0].l : NULL;
             int len = (a && a->magic == 0x4A415252) ? a->len : 0;
-            sombie_log("[jni] setImeText(%d bytes, %d)", len, argc > 1 ? args[1].i : 0);
+            char *buf = (char *)malloc((size_t)len + 1);
+            if (buf) {
+                if (len > 0 && a->data) memcpy(buf, a->data, (size_t)len);
+                buf[len] = 0;
+                sombie_log("[jni] setImeText(%d bytes, %d): \"%s\"", len, argc > 1 ? args[1].i : 0, buf);
+                free(buf);
+            } else {
+                sombie_log("[jni] setImeText(%d bytes, %d)", len, argc > 1 ? args[1].i : 0);
+            }
             break;
         }
         case M_LAST_EXIT_REASON:
@@ -482,6 +496,7 @@ void sombie_jni_init(sombie_sym_fn fn, void *ctx) {
     g_jni_table[25] = (void *)jni_NewLocalRef;
     g_jni_table[31] = (void *)jni_GetObjectClass;
     g_jni_table[33] = (void *)jni_GetMethodID;
+    g_jni_table[113] = (void *)jni_GetStaticMethodID;
 #if defined(__APPLE__) && defined(__aarch64__)
     g_jni_table[34] = (void *)sombie_va_jni_CallObjectMethod;
     g_jni_table[37] = (void *)sombie_va_jni_CallBooleanMethod;

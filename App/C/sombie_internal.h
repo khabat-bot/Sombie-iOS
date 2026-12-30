@@ -130,6 +130,14 @@ void sombie_sdl_prepare(void);
 void *sombie_sdl_lookup(const char *name, int *is_weak);
 void sombie_sdl_on_window_created(void *sdl_window_ptr);
 
+// iOS keyboard input helpers
+void sombie_ios_keyboard_before_start(void *uiwindow_handle);
+void sombie_ios_keyboard_after_start(void *uiwindow_handle);
+void sombie_ios_keyboard_stop(void *uiwindow_handle);
+void sombie_sdl_input_text(const char *utf8);
+void sombie_sdl_input_backspace(void);
+void sombie_sdl_input_return(void);
+
 // wgpu table + interposers
 void *sombie_wgpu_lookup(const char *name, int *is_weak);
 

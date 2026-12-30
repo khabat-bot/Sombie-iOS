@@ -3,6 +3,8 @@
 #include <SDL3/SDL.h>
 #include <unistd.h>
 
+extern const char *SDL_CreateTemporaryString(const char *string);
+
 // ---- ANativeWindow stand-in -------------------------------------------------
 
 typedef struct {
@@ -126,6 +128,53 @@ int sombie_compat_SDL_RequestAndroidPermission(const char *permission) {
     return 0; // false
 }
 
+static void *sombie_sdl_uiwindow(SDL_Window *window) {
+    if (!window) window = (SDL_Window *)g_sdl_window;
+    if (!window) return NULL;
+    SDL_PropertiesID props = SDL_GetWindowProperties(window);
+    return SDL_GetPointerProperty(props, "SDL.window.uikit.window", NULL);
+}
+
+static bool sombie_SDL_StartTextInput(SDL_Window *window) {
+    void *uiwin = sombie_sdl_uiwindow(window);
+    sombie_log("[sdl] SDL_StartTextInput(window=%p uiwindow=%p)", (void *)window, uiwin);
+    sombie_ios_keyboard_before_start(uiwin);
+    bool ok = SDL_StartTextInput(window);
+    sombie_log("[sdl] SDL_StartTextInput -> %d active=%d", ok ? 1 : 0, window ? (int)SDL_TextInputActive(window) : -1);
+    sombie_ios_keyboard_after_start(uiwin);
+    return ok;
+}
+
+static bool sombie_SDL_StartTextInputWithProperties(SDL_Window *window, SDL_PropertiesID props) {
+    void *uiwin = sombie_sdl_uiwindow(window);
+    sombie_log("[sdl] SDL_StartTextInputWithProperties(window=%p uiwindow=%p props=0x%x)", (void *)window, uiwin, (unsigned)props);
+    sombie_ios_keyboard_before_start(uiwin);
+    bool ok = SDL_StartTextInputWithProperties(window, props);
+    sombie_log("[sdl] SDL_StartTextInputWithProperties -> %d active=%d", ok ? 1 : 0, window ? (int)SDL_TextInputActive(window) : -1);
+    sombie_ios_keyboard_after_start(uiwin);
+    return ok;
+}
+
+static bool sombie_SDL_StopTextInput(SDL_Window *window) {
+    void *uiwin = sombie_sdl_uiwindow(window);
+    sombie_log("[sdl] SDL_StopTextInput(window=%p)", (void *)window);
+    bool ok = SDL_StopTextInput(window);
+    sombie_ios_keyboard_stop(uiwin);
+    return ok;
+}
+
+static bool sombie_SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect, int cursor) {
+    static int have_last = 0;
+    static int last_x = 0, last_y = 0, last_w = 0, last_h = 0, last_c = 0;
+    int x = rect ? rect->x : 0, y = rect ? rect->y : 0, w = rect ? rect->w : 0, h = rect ? rect->h : 0;
+    if (!have_last || x != last_x || y != last_y || w != last_w || h != last_h || cursor != last_c) {
+        have_last = 1;
+        last_x = x; last_y = y; last_w = w; last_h = h; last_c = cursor;
+        sombie_log("[sdl] SDL_SetTextInputArea(%d,%d %dx%d cursor=%d)", x, y, w, h, cursor);
+    }
+    return SDL_SetTextInputArea(window, rect, cursor);
+}
+
 // ---- SDL symbol table -------------------------------------------------------
 
 #define SFN(ext, impl) { ext, (void *)(impl), 0 }
@@ -230,14 +279,14 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_SetCursor),
     SREAL(SDL_SetHint),
     SREAL(SDL_SetNumberProperty),
-    SREAL(SDL_SetTextInputArea),
+    SFN("SDL_SetTextInputArea", sombie_SDL_SetTextInputArea),
     SREAL(SDL_SetWindowFullscreen),
     SREAL(SDL_SetWindowRelativeMouseMode),
     SREAL(SDL_SetWindowSize),
     SREAL(SDL_ShowCursor),
-    SREAL(SDL_StartTextInput),
-    SREAL(SDL_StartTextInputWithProperties),
-    SREAL(SDL_StopTextInput),
+    SFN("SDL_StartTextInput", sombie_SDL_StartTextInput),
+    SFN("SDL_StartTextInputWithProperties", sombie_SDL_StartTextInputWithProperties),
+    SFN("SDL_StopTextInput", sombie_SDL_StopTextInput),
     SREAL(SDL_TextInputActive),
     SREAL(SDL_UnlockProperties),
     SREAL(SDL_WarpMouseInWindow),
@@ -247,6 +296,57 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_lroundf),
     SREAL(SDL_powf),
 };
+
+static Uint32 sombie_sdl_input_window_id(void) {
+    SDL_Window *win = SDL_GetKeyboardFocus();
+    if (!win) win = (SDL_Window *)g_sdl_window;
+    if (!win) {
+        int count = 0;
+        SDL_Window **wins = SDL_GetWindows(&count);
+        if (wins) {
+            if (count > 0) win = wins[0];
+            SDL_free(wins);
+        }
+    }
+    return win ? SDL_GetWindowID(win) : 0;
+}
+
+void sombie_sdl_input_text(const char *utf8) {
+    if (!utf8 || !*utf8) return;
+    sombie_log("[kbd] text \"%s\"", utf8);
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = SDL_EVENT_TEXT_INPUT;
+    ev.text.windowID = sombie_sdl_input_window_id();
+    ev.text.text = SDL_CreateTemporaryString(utf8);
+    if (ev.text.text) SDL_PushEvent(&ev);
+}
+
+static void sombie_sdl_push_key(SDL_Scancode sc, SDL_Keycode key, bool down) {
+    SDL_Event ev;
+    SDL_zero(ev);
+    ev.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    ev.key.windowID = sombie_sdl_input_window_id();
+    ev.key.which = 0;
+    ev.key.scancode = sc;
+    ev.key.key = key;
+    ev.key.mod = SDL_KMOD_NONE;
+    ev.key.down = down;
+    ev.key.repeat = false;
+    SDL_PushEvent(&ev);
+}
+
+void sombie_sdl_input_backspace(void) {
+    sombie_log("[kbd] backspace");
+    sombie_sdl_push_key(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, true);
+    sombie_sdl_push_key(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, false);
+}
+
+void sombie_sdl_input_return(void) {
+    sombie_log("[kbd] return");
+    sombie_sdl_push_key(SDL_SCANCODE_RETURN, SDLK_RETURN, true);
+    sombie_sdl_push_key(SDL_SCANCODE_RETURN, SDLK_RETURN, false);
+}
 
 void sombie_sdl_prepare(void) {
     sombie_log("[sdl] %zu SDL symbols in table", SOMBIE_ARRAY_LEN(g_sdl_syms));
