@@ -181,9 +181,29 @@ int sombie_connect(int fd, const void *addr, unsigned int len) {
     unsigned char dst[128]; unsigned int dlen = 0;
     bionic_to_darwin_sockaddr(addr, len, dst, &dlen);
     int r = connect(fd, (const struct sockaddr *)dst, dlen);
-    if (r != 0) sombie_sync_errno_from_darwin();
+    if (r != 0) {
+        sombie_sync_errno_from_darwin();
+        static int logged;
+        if (logged < 20) { logged++; sombie_log("[net] connect(%d) failed: errno %d", fd, errno); }
+    }
     return r;
 }
+static int bionic_to_darwin_msgflags(int f) {
+#if defined(__APPLE__)
+    int d = 0;
+    if (f & 0x1) d |= MSG_OOB;
+    if (f & 0x2) d |= MSG_PEEK;
+    if (f & 0x4) d |= MSG_DONTROUTE;
+    if (f & 0x20) d |= MSG_TRUNC;
+    if (f & 0x40) d |= MSG_DONTWAIT;
+    if (f & 0x80) d |= MSG_EOR;
+    if (f & 0x100) d |= MSG_WAITALL;
+    return d;
+#else
+    return f;
+#endif
+}
+
 int sombie_accept(int fd, void *addr, unsigned int *len) {
     struct sockaddr_storage ss;
     unsigned int slen = sizeof(ss);
@@ -219,14 +239,14 @@ int sombie_getsockname(int fd, void *addr, unsigned int *len) {
 ssize_t sombie_sendto(int fd, const void *buf, size_t len, int flags, const void *addr, unsigned int addrlen) {
     unsigned char dst[128]; unsigned int dlen = 0;
     if (addr) bionic_to_darwin_sockaddr(addr, addrlen, dst, &dlen);
-    ssize_t r = sendto(fd, buf, len, flags, addr ? (const struct sockaddr *)dst : NULL, dlen);
+    ssize_t r = sendto(fd, buf, len, bionic_to_darwin_msgflags(flags), addr ? (const struct sockaddr *)dst : NULL, dlen);
     if (r < 0) sombie_sync_errno_from_darwin();
     return r;
 }
 ssize_t sombie_recvfrom(int fd, void *buf, size_t len, int flags, void *addr, unsigned int *addrlen) {
     struct sockaddr_storage ss;
     unsigned int slen = sizeof(ss);
-    ssize_t r = recvfrom(fd, buf, len, flags, addr ? (struct sockaddr *)&ss : NULL, addr ? &slen : NULL);
+    ssize_t r = recvfrom(fd, buf, len, bionic_to_darwin_msgflags(flags), addr ? (struct sockaddr *)&ss : NULL, addr ? &slen : NULL);
     if (r < 0) { sombie_sync_errno_from_darwin(); return -1; }
     if (addr && addrlen) {
         unsigned char tmp[128]; unsigned int blen = 0;
@@ -329,15 +349,15 @@ int sombie_select(int nfds, fd_set *r, fd_set *w, fd_set *e, struct timeval *tv)
     return rc;
 }
 
-// Bionic addrinfo layout (note: ai_canonname before ai_addr differs from Darwin).
+// Bionic and Darwin both put ai_canonname before ai_addr.
 typedef struct sombie_bionic_addrinfo {
     int ai_flags;
     int ai_family;
     int ai_socktype;
     int ai_protocol;
     unsigned int ai_addrlen;
-    void *ai_addr;
     char *ai_canonname;
+    void *ai_addr;
     struct sombie_bionic_addrinfo *ai_next;
 } sombie_bionic_addrinfo;
 
@@ -347,8 +367,10 @@ static int translate_ai_flags_to_darwin(int f) {
     if (f & 0x1) d |= AI_PASSIVE;
     if (f & 0x2) d |= AI_CANONNAME;
     if (f & 0x4) d |= AI_NUMERICHOST;
-    if (f & 0x20) d |= AI_ADDRCONFIG; // bionic AI_ADDRCONFIG
-    if (f & 0x400) d |= AI_NUMERICSERV; // bionic AI_NUMERICSERV
+    if (f & 0x8) d |= AI_NUMERICSERV;
+    if (f & 0x100) d |= AI_ALL;
+    if (f & 0x400) d |= AI_ADDRCONFIG;
+    if (f & 0x800) d |= AI_V4MAPPED;
     return d;
 #else
     return f;
@@ -371,14 +393,10 @@ int sombie_getaddrinfo(const char *node, const char *service, const void *hints,
     int rc = getaddrinfo(node, service, dhp, &hres);
     if (rc != 0) {
 #if defined(__APPLE__)
-        if (rc == EAI_AGAIN) return -3;
-        if (rc == EAI_MEMORY) return -10;
-        if (rc == EAI_SYSTEM) return -11;
-        if (rc == EAI_FAMILY) return -6;
-        if (rc == EAI_SOCKTYPE) return -7;
-        if (rc == EAI_SERVICE) return -8;
+        if (rc == EAI_SYSTEM) sombie_sync_errno_from_darwin();
 #endif
-        return -2;
+        sombie_log("[net] getaddrinfo(%s, %s) failed: %d", node ? node : "(null)", service ? service : "(null)", rc);
+        return rc;
     }
     sombie_bionic_addrinfo *head = NULL, **tail = &head;
     for (struct addrinfo *ai = hres; ai; ai = ai->ai_next) {
@@ -416,6 +434,14 @@ int sombie_getaddrinfo(const char *node, const char *service, const void *hints,
         return rc;
     }
     *res = head;
+    {
+        static int logged;
+        if (logged < 20) {
+            logged++;
+            sombie_log("[net] getaddrinfo(%s, %s) ok family=%d", node ? node : "(null)",
+                       service ? service : "(null)", head ? head->ai_family : -1);
+        }
+    }
     return 0;
 }
 
@@ -432,15 +458,20 @@ void sombie_freeaddrinfo(void *res) {
 
 static const char *bionic_gai_strerror(int code) {
     switch (code) {
-        case -1: return "Bad value for ai_flags";
-        case -2: return "Name or service not known";
-        case -3: return "Temporary failure in name resolution";
-        case -4: return "Non-recoverable failure in name resolution";
-        case -6: return "ai_family not supported";
-        case -7: return "ai_socktype not supported";
-        case -8: return "Servname not supported for ai_socktype";
-        case -10: return "Memory allocation failure";
-        case -11: return "System error";
+        case 1: return "Address family for hostname not supported";
+        case 2: return "Temporary failure in name resolution";
+        case 3: return "Bad value for ai_flags";
+        case 4: return "Non-recoverable failure in name resolution";
+        case 5: return "ai_family not supported";
+        case 6: return "Memory allocation failure";
+        case 7: return "No address associated with hostname";
+        case 8: return "Name or service not known";
+        case 9: return "Servname not supported for ai_socktype";
+        case 10: return "ai_socktype not supported";
+        case 11: return "System error";
+        case 12: return "Bad hints";
+        case 13: return "Unknown protocol";
+        case 14: return "Argument buffer overflow";
         default: return "Unknown getaddrinfo error";
     }
 }
@@ -452,8 +483,10 @@ int sombie_getnameinfo(const void *sa, unsigned int salen, char *host, unsigned 
     bionic_to_darwin_sockaddr(sa, salen, tmp, &tlen);
     int r = getnameinfo((const struct sockaddr *)tmp, tlen, host, (socklen_t)hostlen,
                         serv, (socklen_t)servlen, flags);
-    if (r != 0) return -2;
-    return 0;
+#if defined(__APPLE__)
+    if (r == EAI_SYSTEM) sombie_sync_errno_from_darwin();
+#endif
+    return r;
 }
 
 int sombie_inet_pton(int af, const char *src, void *dst) {
@@ -489,7 +522,7 @@ ssize_t sombie_sendmsg(int fd, const void *message, int flags) {
     dm.msg_control = bm->msg_control;
     dm.msg_controllen = (socklen_t)bm->msg_controllen;
     dm.msg_flags = bm->msg_flags;
-    ssize_t r = sendmsg(fd, &dm, flags);
+    ssize_t r = sendmsg(fd, &dm, bionic_to_darwin_msgflags(flags));
     if (r < 0) sombie_sync_errno_from_darwin();
     return r;
 }
@@ -506,7 +539,7 @@ ssize_t sombie_recvmsg(int fd, void *message, int flags) {
     dm.msg_control = bm->msg_control;
     dm.msg_controllen = (socklen_t)bm->msg_controllen;
     dm.msg_flags = bm->msg_flags;
-    ssize_t r = recvmsg(fd, &dm, flags);
+    ssize_t r = recvmsg(fd, &dm, bionic_to_darwin_msgflags(flags));
     if (r < 0) { sombie_sync_errno_from_darwin(); return -1; }
     if (bm->msg_name && dm.msg_namelen) {
         unsigned int blen = 0;

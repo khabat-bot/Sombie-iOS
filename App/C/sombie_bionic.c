@@ -593,6 +593,10 @@ int sombie_fcntl(int fd, int cmd, ...) {
     return sombie_fcntl_arg(fd, cmd, arg);
 }
 int sombie_ioctl_arg(int fd, unsigned long req, void *arg) {
+#if defined(__APPLE__)
+    if (req == 0x5421) req = FIONBIO;
+    else if (req == 0x541B) req = FIONREAD;
+#endif
     int r = ioctl(fd, req, arg);
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
