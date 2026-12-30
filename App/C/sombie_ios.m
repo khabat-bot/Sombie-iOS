@@ -319,7 +319,7 @@ static void sombie_prepare_sdl_text_field(UIWindow *sdl) {
     UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
     if (!field) return;
     field.hidden = NO;
-    field.alpha = 0.02f;
+    field.alpha = 1.0f;
     field.backgroundColor = [UIColor clearColor];
     field.textColor = [UIColor clearColor];
     field.tintColor = [UIColor clearColor];
