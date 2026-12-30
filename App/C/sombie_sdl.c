@@ -136,6 +136,18 @@ static void *sombie_sdl_uiwindow(SDL_Window *window) {
     return SDL_GetPointerProperty(props, "SDL.window.uikit.window", NULL);
 }
 
+static bool sombie_SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h) {
+    bool ok = SDL_GetWindowSizeInPixels(window, w, h);
+    if (ok) {
+        // The game renders at 0.8x the window size. Round the pixel size down to
+        // a multiple of 5 so 0.8x stays an integer and ImGui's draw data matches
+        // the render target instead of being 1 px too wide.
+        if (w) *w = (*w / 5) * 5;
+        if (h) *h = (*h / 5) * 5;
+    }
+    return ok;
+}
+
 static bool sombie_SDL_StartTextInput(SDL_Window *window) {
     void *uiwin = sombie_sdl_uiwindow(window);
     sombie_log("[sdl] SDL_StartTextInput(window=%p uiwindow=%p)", (void *)window, uiwin);
@@ -247,7 +259,7 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_GetWindowRelativeMouseMode),
     SREAL(SDL_GetWindowSafeArea),
     SREAL(SDL_GetWindowSize),
-    SREAL(SDL_GetWindowSizeInPixels),
+    SFN("SDL_GetWindowSizeInPixels", sombie_SDL_GetWindowSizeInPixels),
     SREAL(SDL_GetWindows),
     SREAL(SDL_HasClipboardText),
     SREAL(SDL_HasKeyboard),

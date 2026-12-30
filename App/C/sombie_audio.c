@@ -159,14 +159,15 @@ int AAudioStreamBuilder_openStream(AAudioStreamBuilder *b, AAudioStream **out) {
     if (s->config.channelCount <= 0) s->config.channelCount = 2;
     if (s->config.format == SOMBIE_AAUDIO_FORMAT_UNSPECIFIED || s->config.format == SOMBIE_AAUDIO_FORMAT_INVALID)
         s->config.format = SOMBIE_AAUDIO_FORMAT_PCM_FLOAT;
-    if (s->config.framesPerDataCallback <= 0) s->config.framesPerDataCallback = 192;
+    int requestedFrames = s->config.framesPerDataCallback;
+    if (s->config.framesPerDataCallback < 480) s->config.framesPerDataCallback = 480;
     s->isInput = (s->config.direction == SOMBIE_AAUDIO_DIRECTION_INPUT);
     s->state = SOMBIE_AAUDIO_STREAM_STATE_OPEN;
     *out = s;
-    sombie_log("[audio] open stream %s rate=%d ch=%d format=%d frames=%d cb=%d callback=%d",
+    sombie_log("[audio] open stream %s rate=%d ch=%d format=%d req_frames=%d frames=%d cb=%d callback=%d",
                s->isInput ? "input" : "output", s->config.sampleRate, s->config.channelCount,
-               s->config.format, s->config.framesPerDataCallback, s->config.bufferCapacityInFrames,
-               s->config.dataCallback ? 1 : 0);
+               s->config.format, requestedFrames, s->config.framesPerDataCallback,
+               s->config.bufferCapacityInFrames, s->config.dataCallback ? 1 : 0);
     return aaudio_ok();
 }
 
@@ -201,7 +202,6 @@ int AAudioStream_requestStart(AAudioStream *s) {
                 if (AudioQueueAllocateBuffer(s->queue, sz, &s->buffers[i]) == noErr) {
                     memset(s->buffers[i]->mAudioData, 0, sz);
                     s->buffers[i]->mAudioDataByteSize = sz;
-                    aq_fill_buffer(s, s->buffers[i]);
                     AudioQueueEnqueueBuffer(s->queue, s->buffers[i], 0, NULL);
                     made++;
                 }
