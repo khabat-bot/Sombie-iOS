@@ -34,7 +34,7 @@ The loader then:
 
 ## Text input and the keyboard
 
-The game asks for text input through SDL: its character name field, chat input and account fields call `SDL_StartTextInput` / `SDL_StartTextInputWithProperties`, set the input area and call `SDL_StopTextInput` when the field closes. The app wraps those calls, opens a small visible UIKit text field in its own key window, makes it first responder so the iPhone keyboard appears, and passes typed text, backspace and return to the game as SDL text and key events. The fake JNI environment answers `GetStaticMethodID` as well as `GetMethodID` so the Android `setImeText` call is handled.
+The game asks for text input through SDL: its character name field, chat input and account fields call `SDL_StartTextInput` / `SDL_StartTextInputWithProperties`, set the input area and call `SDL_StopTextInput` when the field closes. The app wraps those calls, makes SDL's own UIKit text field visible and first responder in the SDL window so the iPhone keyboard opens and stays open, and lets SDL deliver typed text, backspace and return to the game. The fake JNI environment answers `GetStaticMethodID` as well as `GetMethodID` so the Android `setImeText` call is handled.
 
 ## Logs
 
