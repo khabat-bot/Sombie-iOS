@@ -14,6 +14,7 @@ final class LauncherModel: ObservableObject {
     @Published var alertTitle = ""
     @Published var alertMessage = ""
     @Published var showAlert = false
+    @Published var renderScale = 0.75
 
     let fm = FileManager.default
 
@@ -33,6 +34,10 @@ final class LauncherModel: ObservableObject {
         try? fm.createDirectory(at: rootURL, withIntermediateDirectories: true)
         try? fm.createDirectory(at: docsURL, withIntermediateDirectories: true)
         logURL.path.withCString { sombie_set_log_path($0) }
+        if let saved = UserDefaults.standard.object(forKey: "renderScale") as? Double, saved > 0 {
+            renderScale = saved
+        }
+        sombie_set_render_scale(Float(renderScale))
         refreshState()
         refreshLog()
     }
@@ -125,8 +130,15 @@ final class LauncherModel: ObservableObject {
         }
     }
 
+    func setRenderScale(_ value: Double) {
+        renderScale = value
+        UserDefaults.standard.set(value, forKey: "renderScale")
+        sombie_set_render_scale(Float(value))
+    }
+
     func startGame() {
         guard imported, !gameRunning else { return }
+        sombie_set_render_scale(Float(renderScale))
         var probeMsg = [CChar](repeating: 0, count: 512)
         let probeOK: Int32 = probeMsg.withUnsafeMutableBufferPointer { bp in
             sombie_exec_probe(bp.baseAddress, bp.count)

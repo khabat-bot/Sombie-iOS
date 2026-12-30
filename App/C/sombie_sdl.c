@@ -65,6 +65,28 @@ static bool sombie_SDL_Init(SDL_InitFlags flags) {
     return true;
 }
 
+static float g_sombie_render_scale = 0.75f;
+
+void sombie_set_render_scale(float scale) {
+    if (!(scale > 0.25f)) scale = 1.0f;
+    if (scale > 1.0f) scale = 1.0f;
+    g_sombie_render_scale = scale;
+}
+
+static void sombie_scaled_window_pixels(SDL_Window *window, int *w, int *h) {
+    int pw = 0, ph = 0;
+    if (window) SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    float scale = g_sombie_render_scale;
+    if (!(scale > 0.25f)) scale = 1.0f;
+    if (scale > 1.0f) scale = 1.0f;
+    pw = (int)((float)pw * scale);
+    ph = (int)((float)ph * scale);
+    if (pw > 0) pw = (pw / 5) * 5;
+    if (ph > 0) ph = (ph / 5) * 5;
+    if (w) *w = pw;
+    if (h) *h = ph;
+}
+
 static SDL_Window *sombie_SDL_CreateWindow(const char *title, int w, int h, SDL_WindowFlags flags) {
     flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
     sombie_log("[sdl] SDL_CreateWindow(\"%s\", %d, %d, 0x%llx)", title ? title : "", w, h, (unsigned long long)flags);
@@ -78,8 +100,12 @@ static SDL_Window *sombie_SDL_CreateWindow(const char *title, int w, int h, SDL_
     SDL_PropertiesID props = SDL_GetWindowProperties(win);
     void *uiwindow = SDL_GetPointerProperty(props, "SDL.window.uikit.window", NULL);
     int pw = w, ph = h;
-    SDL_GetWindowSizeInPixels(win, &pw, &ph);
-    sombie_log("[sdl] window created: uiwindow=%p size=%dx%d", uiwindow, pw, ph);
+    sombie_scaled_window_pixels(win, &pw, &ph);
+    if (pw < 1 || ph < 1) {
+        SDL_GetWindowSizeInPixels(win, &pw, &ph);
+    }
+    sombie_log("[sdl] window created: uiwindow=%p size=%dx%d scale=%.2f",
+               uiwindow, pw, ph, (double)g_sombie_render_scale);
     void *layer = sombie_ios_make_metal_layer(uiwindow);
     if (layer) {
         g_anative.metal_layer = layer;
@@ -146,27 +172,30 @@ static void sombie_window_pixel_scale(SDL_Window *window, float *sx, float *sy) 
     SDL_Window *win = window ? window : (SDL_Window *)g_sdl_window;
     if (win) {
         SDL_GetWindowSize(win, &lw, &lh);
-        SDL_GetWindowSizeInPixels(win, &pw, &ph);
+        sombie_scaled_window_pixels(win, &pw, &ph);
     }
-    if (pw > 0) pw = (pw / 5) * 5;
-    if (ph > 0) ph = (ph / 5) * 5;
     if (sx) *sx = (lw > 0 && pw > 0) ? (float)pw / (float)lw : 1.0f;
     if (sy) *sy = (lh > 0 && ph > 0) ? (float)ph / (float)lh : 1.0f;
 }
 
 static bool sombie_SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h) {
-    int pw = 0, ph = 0;
-    bool ok = SDL_GetWindowSizeInPixels(window, &pw, &ph);
+    int native_w = 0, native_h = 0;
+    bool ok = SDL_GetWindowSizeInPixels(window, &native_w, &native_h);
     if (ok) {
-        // The game renders at 0.8x the window size. Round the pixel size down to
-        // a multiple of 5 so 0.8x stays an integer and ImGui's draw data matches
-        // the render target instead of being 1 px too wide.
-        if (pw > 0) pw = (pw / 5) * 5;
-        if (ph > 0) ph = (ph / 5) * 5;
+        sombie_scaled_window_pixels(window, w, h);
+    } else {
+        if (w) *w = 0;
+        if (h) *h = 0;
     }
-    if (w) *w = pw;
-    if (h) *h = ph;
     return ok;
+}
+
+static float sombie_SDL_GetWindowDisplayScale(SDL_Window *window) {
+    float scale = SDL_GetWindowDisplayScale(window);
+    float rs = g_sombie_render_scale;
+    if (!(rs > 0.25f)) rs = 1.0f;
+    if (rs > 1.0f) rs = 1.0f;
+    return scale * rs;
 }
 
 static bool sombie_SDL_GetWindowSize(SDL_Window *window, int *w, int *h) {
@@ -303,9 +332,7 @@ static bool sombie_SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect
     if (rect && window) {
         int lw = 0, lh = 0, pw = 0, ph = 0;
         SDL_GetWindowSize(window, &lw, &lh);
-        SDL_GetWindowSizeInPixels(window, &pw, &ph);
-        if (pw > 0) pw = (pw / 5) * 5;
-        if (ph > 0) ph = (ph / 5) * 5;
+        sombie_scaled_window_pixels(window, &pw, &ph);
         int rw = (int)((float)pw * 0.8f + 0.5f);
         int rh = (int)((float)ph * 0.8f + 0.5f);
         if (rw > 0 && rh > 0 && lw > 0 && lh > 0) {
@@ -386,7 +413,7 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_GetTicksNS),
     SREAL(SDL_GetUserFolder),
     SREAL(SDL_GetVersion),
-    SREAL(SDL_GetWindowDisplayScale),
+    SFN("SDL_GetWindowDisplayScale", sombie_SDL_GetWindowDisplayScale),
     SREAL(SDL_GetWindowFlags),
     SREAL(SDL_GetWindowID),
     SFN("SDL_GetWindowPosition", sombie_SDL_GetWindowPosition),

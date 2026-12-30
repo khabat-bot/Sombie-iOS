@@ -110,6 +110,22 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent)
                 .disabled(!model.imported || model.busy || model.gameRunning)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Graphics scale")
+                    .font(.subheadline)
+                Picker("Graphics scale", selection: Binding(
+                    get: { model.renderScale },
+                    set: { model.setRenderScale($0) }
+                )) {
+                    Text("Fast").tag(0.6)
+                    Text("Balanced").tag(0.75)
+                    Text("High").tag(1.0)
+                }
+                .pickerStyle(.segmented)
+                Text("Lower is faster and uses less battery. Takes effect the next time the game starts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("The game needs StikDebug enabled in the Sombie app (debugger attached for executable memory).")
                 .font(.caption)
                 .foregroundStyle(.secondary)

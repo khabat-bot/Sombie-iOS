@@ -53,6 +53,7 @@ void sombie_ios_os_log(const char *message);
 int sombie_ios_is_device(void);
 const char *sombie_ios_app_version(void);
 void sombie_ios_audio_session_activate(void);
+void sombie_set_render_scale(float scale);
 
 #ifdef __cplusplus
 }
