@@ -136,14 +136,127 @@ static void *sombie_sdl_uiwindow(SDL_Window *window) {
     return SDL_GetPointerProperty(props, "SDL.window.uikit.window", NULL);
 }
 
+// The game was written for Android SDL, where window coordinates and mouse
+// coordinates are in pixels. On iOS SDL reports points and only
+// SDL_GetWindowSizeInPixels returns pixels, so we present the pixel size as the
+// window coordinate space and scale mouse/safe-area/text-input coordinates to
+// match.
+static void sombie_window_pixel_scale(SDL_Window *window, float *sx, float *sy) {
+    int lw = 0, lh = 0, pw = 0, ph = 0;
+    SDL_Window *win = window ? window : (SDL_Window *)g_sdl_window;
+    if (win) {
+        SDL_GetWindowSize(win, &lw, &lh);
+        SDL_GetWindowSizeInPixels(win, &pw, &ph);
+    }
+    if (pw > 0) pw = (pw / 5) * 5;
+    if (ph > 0) ph = (ph / 5) * 5;
+    if (sx) *sx = (lw > 0 && pw > 0) ? (float)pw / (float)lw : 1.0f;
+    if (sy) *sy = (lh > 0 && ph > 0) ? (float)ph / (float)lh : 1.0f;
+}
+
 static bool sombie_SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h) {
-    bool ok = SDL_GetWindowSizeInPixels(window, w, h);
+    int pw = 0, ph = 0;
+    bool ok = SDL_GetWindowSizeInPixels(window, &pw, &ph);
     if (ok) {
         // The game renders at 0.8x the window size. Round the pixel size down to
         // a multiple of 5 so 0.8x stays an integer and ImGui's draw data matches
         // the render target instead of being 1 px too wide.
-        if (w) *w = (*w / 5) * 5;
-        if (h) *h = (*h / 5) * 5;
+        if (pw > 0) pw = (pw / 5) * 5;
+        if (ph > 0) ph = (ph / 5) * 5;
+    }
+    if (w) *w = pw;
+    if (h) *h = ph;
+    return ok;
+}
+
+static bool sombie_SDL_GetWindowSize(SDL_Window *window, int *w, int *h) {
+    return sombie_SDL_GetWindowSizeInPixels(window, w, h);
+}
+
+static bool sombie_SDL_GetWindowPosition(SDL_Window *window, int *x, int *y) {
+    int px = 0, py = 0;
+    bool ok = SDL_GetWindowPosition(window, &px, &py);
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(window, &sx, &sy);
+    if (x) *x = (int)((float)px * sx);
+    if (y) *y = (int)((float)py * sy);
+    return ok;
+}
+
+static bool sombie_SDL_GetWindowSafeArea(SDL_Window *window, SDL_Rect *rect) {
+    SDL_Rect r;
+    memset(&r, 0, sizeof(r));
+    bool ok = SDL_GetWindowSafeArea(window, &r);
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(window, &sx, &sy);
+    r.x = (int)((float)r.x * sx + 0.5f);
+    r.y = (int)((float)r.y * sy + 0.5f);
+    r.w = (int)((float)r.w * sx + 0.5f);
+    r.h = (int)((float)r.h * sy + 0.5f);
+    if (rect) *rect = r;
+    return ok;
+}
+
+static SDL_MouseButtonFlags sombie_SDL_GetMouseState(float *x, float *y) {
+    float mx = 0.0f, my = 0.0f;
+    SDL_MouseButtonFlags buttons = SDL_GetMouseState(&mx, &my);
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(NULL, &sx, &sy);
+    if (x) *x = mx * sx;
+    if (y) *y = my * sy;
+    return buttons;
+}
+
+static SDL_MouseButtonFlags sombie_SDL_GetGlobalMouseState(float *x, float *y) {
+    float mx = 0.0f, my = 0.0f;
+    SDL_MouseButtonFlags buttons = SDL_GetGlobalMouseState(&mx, &my);
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(NULL, &sx, &sy);
+    if (x) *x = mx * sx;
+    if (y) *y = my * sy;
+    return buttons;
+}
+
+static SDL_MouseButtonFlags sombie_SDL_GetRelativeMouseState(float *x, float *y) {
+    float mx = 0.0f, my = 0.0f;
+    SDL_MouseButtonFlags buttons = SDL_GetRelativeMouseState(&mx, &my);
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(NULL, &sx, &sy);
+    if (x) *x = mx * sx;
+    if (y) *y = my * sy;
+    return buttons;
+}
+
+static bool sombie_SDL_WarpMouseInWindow(SDL_Window *window, float x, float y) {
+    float sx = 1.0f, sy = 1.0f;
+    sombie_window_pixel_scale(window, &sx, &sy);
+    return SDL_WarpMouseInWindow(window, x / sx, y / sy);
+}
+
+static bool sombie_SDL_PollEvent(SDL_Event *event) {
+    bool ok = SDL_PollEvent(event);
+    if (ok && event) {
+        float sx = 1.0f, sy = 1.0f;
+        sombie_window_pixel_scale(NULL, &sx, &sy);
+        switch (event->type) {
+            case SDL_EVENT_MOUSE_MOTION:
+                event->motion.x *= sx;
+                event->motion.y *= sy;
+                event->motion.xrel *= sx;
+                event->motion.yrel *= sy;
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                event->button.x *= sx;
+                event->button.y *= sy;
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                event->wheel.mouse_x *= sx;
+                event->wheel.mouse_y *= sy;
+                break;
+            default:
+                break;
+        }
     }
     return ok;
 }
@@ -185,7 +298,29 @@ static bool sombie_SDL_SetTextInputArea(SDL_Window *window, const SDL_Rect *rect
         last_x = x; last_y = y; last_w = w; last_h = h; last_c = cursor;
         sombie_log("[sdl] SDL_SetTextInputArea(%d,%d %dx%d cursor=%d)", x, y, w, h, cursor);
     }
-    return SDL_SetTextInputArea(window, rect, cursor);
+    SDL_Rect scaled;
+    const SDL_Rect *use = rect;
+    if (rect && window) {
+        int lw = 0, lh = 0, pw = 0, ph = 0;
+        SDL_GetWindowSize(window, &lw, &lh);
+        SDL_GetWindowSizeInPixels(window, &pw, &ph);
+        if (pw > 0) pw = (pw / 5) * 5;
+        if (ph > 0) ph = (ph / 5) * 5;
+        int rw = (int)((float)pw * 0.8f + 0.5f);
+        int rh = (int)((float)ph * 0.8f + 0.5f);
+        if (rw > 0 && rh > 0 && lw > 0 && lh > 0) {
+            float fx = (float)lw / (float)rw;
+            float fy = (float)lh / (float)rh;
+            scaled.x = (int)((float)rect->x * fx);
+            scaled.y = (int)((float)rect->y * fy);
+            scaled.w = (int)((float)rect->w * fx + 0.5f);
+            scaled.h = (int)((float)rect->h * fy + 0.5f);
+            if (scaled.w < 1) scaled.w = 1;
+            if (scaled.h < 1) scaled.h = 1;
+            use = &scaled;
+        }
+    }
+    return SDL_SetTextInputArea(window, use, cursor);
 }
 
 // ---- SDL symbol table -------------------------------------------------------
@@ -232,19 +367,19 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_GetGamepadStringForButton),
     SREAL(SDL_GetGamepadType),
     SREAL(SDL_GetGamepads),
-    SREAL(SDL_GetGlobalMouseState),
+    SFN("SDL_GetGlobalMouseState", sombie_SDL_GetGlobalMouseState),
     SREAL(SDL_GetHaptics),
     SREAL(SDL_GetIOSize),
     SREAL(SDL_GetKeyFromScancode),
     SREAL(SDL_GetKeyboardFocus),
     SREAL(SDL_GetKeyboardState),
     SREAL(SDL_GetMouseFocus),
-    SREAL(SDL_GetMouseState),
+    SFN("SDL_GetMouseState", sombie_SDL_GetMouseState),
     SREAL(SDL_GetPerformanceCounter),
     SREAL(SDL_GetPerformanceFrequency),
     SFN("SDL_GetPointerProperty", sombie_SDL_GetPointerProperty),
     SREAL(SDL_GetPrimaryDisplay),
-    SREAL(SDL_GetRelativeMouseState),
+    SFN("SDL_GetRelativeMouseState", sombie_SDL_GetRelativeMouseState),
     SREAL(SDL_GetScancodeFromName),
     SREAL(SDL_GetScancodeName),
     SREAL(SDL_GetTicks),
@@ -254,11 +389,11 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_GetWindowDisplayScale),
     SREAL(SDL_GetWindowFlags),
     SREAL(SDL_GetWindowID),
-    SREAL(SDL_GetWindowPosition),
+    SFN("SDL_GetWindowPosition", sombie_SDL_GetWindowPosition),
     SREAL(SDL_GetWindowProperties),
     SREAL(SDL_GetWindowRelativeMouseMode),
-    SREAL(SDL_GetWindowSafeArea),
-    SREAL(SDL_GetWindowSize),
+    SFN("SDL_GetWindowSafeArea", sombie_SDL_GetWindowSafeArea),
+    SFN("SDL_GetWindowSize", sombie_SDL_GetWindowSize),
     SFN("SDL_GetWindowSizeInPixels", sombie_SDL_GetWindowSizeInPixels),
     SREAL(SDL_GetWindows),
     SREAL(SDL_HasClipboardText),
@@ -279,7 +414,7 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_OpenURL),
     SREAL(SDL_PeepEvents),
     SREAL(SDL_PlayHapticRumble),
-    SREAL(SDL_PollEvent),
+    SFN("SDL_PollEvent", sombie_SDL_PollEvent),
     SREAL(SDL_PumpEvents),
     SREAL(SDL_PushEvent),
     SREAL(SDL_Quit),
@@ -302,7 +437,7 @@ static const sdl_sym g_sdl_syms[] = {
     SFN("SDL_StopTextInput", sombie_SDL_StopTextInput),
     SREAL(SDL_TextInputActive),
     SREAL(SDL_UnlockProperties),
-    SREAL(SDL_WarpMouseInWindow),
+    SFN("SDL_WarpMouseInWindow", sombie_SDL_WarpMouseInWindow),
     SREAL(SDL_atan2f),
     SREAL(SDL_free),
     SREAL(SDL_getenv),
