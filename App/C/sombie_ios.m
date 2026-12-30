@@ -40,6 +40,19 @@
 
 @end
 
+@interface SombieOverlayWindow : UIWindow
+@end
+
+@implementation SombieOverlayWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+    return nil;
+}
+
+@end
+
 static UIWindow *sombie_find_key_window(void) {
     UIWindow *key = nil;
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
@@ -179,17 +192,17 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
 - (void)keyboardWillShow:(NSNotification *)note {
     NSValue *value = note.userInfo[UIKeyboardFrameEndUserInfoKey];
     CGRect r = value ? [value CGRectValue] : CGRectZero;
-    sombie_log("[kbd] keyboard will show (height %.0f)", (double)r.size.height);
+    sombie_log("[kbd] keyboard will show (height %.0f) appState=%ld", (double)r.size.height, (long)[UIApplication sharedApplication].applicationState);
 }
 
 - (void)keyboardWillHide:(NSNotification *)note {
     (void)note;
-    sombie_log("[kbd] keyboard will hide");
+    sombie_log("[kbd] keyboard will hide appState=%ld", (long)[UIApplication sharedApplication].applicationState);
 }
 
 - (void)createOverlayIfNeeded {
     if (_overlayWindow) return;
-    UIWindow *w = nil;
+    SombieOverlayWindow *w = nil;
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = _sdlWindow.windowScene;
         if (!scene) {
@@ -200,10 +213,12 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
                 }
             }
         }
-        if (scene) w = [[UIWindow alloc] initWithWindowScene:scene];
+        if (scene) {
+            w = [[SombieOverlayWindow alloc] initWithWindowScene:scene];
+            w.frame = scene.coordinateSpace.bounds;
+        }
     }
-    if (!w) w = [[UIWindow alloc] initWithFrame:CGRectMake(100, 100, 2, 2)];
-    w.frame = CGRectMake(100, 100, 2, 2);
+    if (!w) w = [[SombieOverlayWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     w.windowLevel = UIWindowLevelAlert + 1;
     w.backgroundColor = [UIColor clearColor];
     w.opaque = NO;
@@ -211,11 +226,11 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
     vc.view.frame = w.bounds;
     vc.view.backgroundColor = [UIColor clearColor];
     w.rootViewController = vc;
-    _field = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 2, 2)];
+    _field = [[UITextField alloc] initWithFrame:CGRectMake(100, 100, 2, 2)];
     _field.tag = kSombieTextFieldTag;
     _field.delegate = self;
     _field.hidden = NO;
-    _field.alpha = 0.02f;
+    _field.alpha = 1.0f;
     _field.backgroundColor = [UIColor clearColor];
     _field.textColor = [UIColor clearColor];
     _field.tintColor = [UIColor clearColor];
@@ -243,8 +258,10 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
     [_overlayWindow makeKeyAndVisible];
     BOOL ok = [_field becomeFirstResponder];
     _active = ok;
-    sombie_log("[kbd] overlay field firstResponder=%d keyWindow=%d fieldWindow=%d",
-               ok ? 1 : 0, _overlayWindow.isKeyWindow ? 1 : 0, _field.window ? 1 : 0);
+    sombie_log("[kbd] overlay field firstResponder=%d keyWindow=%d fieldWindow=%d fieldScene=%p isFirst=%d appState=%ld",
+               ok ? 1 : 0, _overlayWindow.isKeyWindow ? 1 : 0, _field.window ? 1 : 0,
+               _field.window ? (__bridge void *)(_field.window.windowScene) : NULL,
+               _field.isFirstResponder ? 1 : 0, (long)[UIApplication sharedApplication].applicationState);
     return ok;
 }
 
@@ -266,6 +283,16 @@ static const NSInteger kSombieTextFieldTag = 0x53424B42;
     if (_overlayWindow) _overlayWindow.hidden = YES;
     if (_sdlWindow) [_sdlWindow makeKeyAndVisible];
     _active = NO;
+}
+
+- (void)textFieldDidBeginEditing:(UITextField *)textField {
+    (void)textField;
+    sombie_log("[kbd] field did begin editing");
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    (void)textField;
+    sombie_log("[kbd] field did end editing");
 }
 
 - (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
@@ -373,8 +400,14 @@ void sombie_ios_keyboard_before_start(void *uiwindow_handle) {
         for (UIWindow *w in wins) {
             if (w.isKeyWindow) { key = w; break; }
         }
-        sombie_log("[kbd] start: scenes=%lu windows=%lu key=%p sdl=%p sdlScene=%p sdlKey=%d sdlHidden=%d active=%d",
+        long sceneState = -1;
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            sceneState = (long)sc.activationState;
+            break;
+        }
+        sombie_log("[kbd] start: scenes=%lu sceneState=%ld appState=%ld windows=%lu key=%p sdl=%p sdlScene=%p sdlKey=%d sdlHidden=%d active=%d",
                    (unsigned long)[UIApplication sharedApplication].connectedScenes.count,
+                   sceneState, (long)[UIApplication sharedApplication].applicationState,
                    (unsigned long)wins.count, (__bridge void *)key, (__bridge void *)sdl,
                    sdl ? (__bridge void *)(sdl.windowScene) : NULL,
                    sdl ? (sdl.isKeyWindow ? 1 : 0) : -1, sdl ? (sdl.hidden ? 1 : 0) : -1,
@@ -410,10 +443,6 @@ void sombie_ios_keyboard_after_start(void *uiwindow_handle) {
                 BOOL ok = [sdlField becomeFirstResponder];
                 sombie_log("[kbd] SDL field becomeFirstResponder=%d key=%d",
                            ok ? 1 : 0, sdl ? (sdl.isKeyWindow ? 1 : 0) : -1);
-            }
-            if (sdlField.isFirstResponder) {
-                sombie_log("[kbd] using SDL text field");
-                return;
             }
         }
         [ti activateWithSdlWindow:sdl];
