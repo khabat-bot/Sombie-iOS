@@ -315,6 +315,24 @@ static UITextField *sombie_find_sdl_field(UIView *view) {
     return nil;
 }
 
+static void sombie_prepare_sdl_text_field(UIWindow *sdl) {
+    UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
+    if (!field) return;
+    field.hidden = NO;
+    field.alpha = 0.02f;
+    field.backgroundColor = [UIColor clearColor];
+    field.textColor = [UIColor clearColor];
+    field.tintColor = [UIColor clearColor];
+    CGRect frame = field.frame;
+    if (frame.size.width < 1 || frame.size.height < 1) {
+        field.frame = CGRectMake(4, 4, 2, 2);
+    }
+    sombie_log("[kbd] prepared SDL text field %p hidden=%d alpha=%.2f frame=%d,%d %dx%d",
+               (__bridge void *)field, field.hidden ? 1 : 0, (double)field.alpha,
+               (int)field.frame.origin.x, (int)field.frame.origin.y,
+               (int)field.frame.size.width, (int)field.frame.size.height);
+}
+
 static NSArray<UIWindow *> *sombie_all_windows(void) {
     NSMutableArray<UIWindow *> *arr = [NSMutableArray array];
     for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
@@ -356,6 +374,7 @@ void sombie_ios_keyboard_before_start(void *uiwindow_handle) {
             sombie_log("[kbd] sdl window made key: key=%d hidden=%d",
                        sdl.isKeyWindow ? 1 : 0, sdl.hidden ? 1 : 0);
         }
+        if (![ti isActive]) sombie_prepare_sdl_text_field(sdl);
     });
 }
 
@@ -375,6 +394,18 @@ void sombie_ios_keyboard_after_start(void *uiwindow_handle) {
                    sdlField ? (sdlField.isFirstResponder ? 1 : 0) : -1,
                    sdlField ? (sdlField.hidden ? 1 : 0) : -1,
                    sdlField && sdlField.window ? 1 : 0);
+        if (sdlField) {
+            if (!sdlField.isFirstResponder) {
+                if (sdl && !sdl.isKeyWindow) [sdl makeKeyAndVisible];
+                BOOL ok = [sdlField becomeFirstResponder];
+                sombie_log("[kbd] SDL field becomeFirstResponder=%d key=%d",
+                           ok ? 1 : 0, sdl ? (sdl.isKeyWindow ? 1 : 0) : -1);
+            }
+            if (sdlField.isFirstResponder) {
+                sombie_log("[kbd] using SDL text field");
+                return;
+            }
+        }
         [ti activateWithSdlWindow:sdl];
     });
 }
