@@ -227,10 +227,10 @@ static SDL_MouseButtonFlags sombie_SDL_GetRelativeMouseState(float *x, float *y)
     return buttons;
 }
 
-static bool sombie_SDL_WarpMouseInWindow(SDL_Window *window, float x, float y) {
+static void sombie_SDL_WarpMouseInWindow(SDL_Window *window, float x, float y) {
     float sx = 1.0f, sy = 1.0f;
     sombie_window_pixel_scale(window, &sx, &sy);
-    return SDL_WarpMouseInWindow(window, x / sx, y / sy);
+    SDL_WarpMouseInWindow(window, x / sx, y / sy);
 }
 
 static bool sombie_SDL_PollEvent(SDL_Event *event) {
