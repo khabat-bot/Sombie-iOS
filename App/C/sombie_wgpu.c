@@ -2,8 +2,68 @@
 #include "sombie_internal.h"
 #include <webgpu/webgpu.h>
 #include <webgpu/wgpu.h>
+#include <time.h>
 
 extern void *sombie_anative_get_layer(void *window);
+
+static double g_perf_last_t = 0.0, g_perf_last_log = 0.0;
+static int g_perf_frames = 0, g_perf_errors = 0, g_perf_gettex_count = 0;
+static double g_perf_sum_frame = 0.0, g_perf_max_frame = 0.0;
+static double g_perf_sum_present = 0.0, g_perf_max_present = 0.0;
+static double g_perf_sum_gettex = 0.0, g_perf_max_gettex = 0.0;
+
+static double sombie_perf_now(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static void sombie_wgpuSurfaceGetCurrentTexture(WGPUSurface surface, WGPUSurfaceTexture *texture) {
+    double t0 = sombie_perf_now();
+    wgpuSurfaceGetCurrentTexture(surface, texture);
+    double dt = (sombie_perf_now() - t0) * 1000.0;
+    g_perf_gettex_count++;
+    g_perf_sum_gettex += dt;
+    if (dt > g_perf_max_gettex) g_perf_max_gettex = dt;
+}
+
+static WGPUStatus sombie_wgpuSurfacePresent(WGPUSurface surface) {
+    double t0 = sombie_perf_now();
+    WGPUStatus status = wgpuSurfacePresent(surface);
+    double t1 = sombie_perf_now();
+    double present_ms = (t1 - t0) * 1000.0;
+    if (g_perf_last_t > 0.0) {
+        double frame_ms = (t0 - g_perf_last_t) * 1000.0;
+        if (frame_ms > 0.0) {
+            g_perf_sum_frame += frame_ms;
+            if (frame_ms > g_perf_max_frame) g_perf_max_frame = frame_ms;
+        }
+    }
+    g_perf_last_t = t0;
+    g_perf_sum_present += present_ms;
+    if (present_ms > g_perf_max_present) g_perf_max_present = present_ms;
+    g_perf_frames++;
+    if (status != WGPUStatus_Success) g_perf_errors++;
+    if (g_perf_last_log == 0.0) g_perf_last_log = t0;
+    if (t0 - g_perf_last_log >= 5.0) {
+        double elapsed = t0 - g_perf_last_log;
+        int frames = g_perf_frames > 0 ? g_perf_frames : 1;
+        int gets = g_perf_gettex_count > 0 ? g_perf_gettex_count : 1;
+        sombie_log("[perf] %.1f fps | frame avg %.2f max %.2f ms | present avg %.2f max %.2f ms | getTexture avg %.2f max %.2f ms | errors %d",
+                   (double)g_perf_frames / elapsed,
+                   g_perf_frames > 1 ? g_perf_sum_frame / (double)(g_perf_frames - 1) : 0.0,
+                   g_perf_max_frame,
+                   g_perf_sum_present / (double)frames, g_perf_max_present,
+                   g_perf_sum_gettex / (double)gets, g_perf_max_gettex,
+                   g_perf_errors);
+        g_perf_last_log = t0;
+        g_perf_frames = 0; g_perf_errors = 0; g_perf_gettex_count = 0;
+        g_perf_sum_frame = 0.0; g_perf_max_frame = 0.0;
+        g_perf_sum_present = 0.0; g_perf_max_present = 0.0;
+        g_perf_sum_gettex = 0.0; g_perf_max_gettex = 0.0;
+    }
+    return status;
+}
 
 static WGPUInstance sombie_wgpuCreateInstance(const WGPUInstanceDescriptor *descriptor) {
     sombie_log("[wgpu] wgpuCreateInstance(%p)", (const void *)descriptor);
@@ -147,8 +207,8 @@ static const wgpu_sym g_wgpu_syms[] = {
     WG("wgpuSurfaceCapabilitiesFreeMembers", wgpuSurfaceCapabilitiesFreeMembers),
     WG("wgpuSurfaceConfigure", wgpuSurfaceConfigure),
     WG("wgpuSurfaceGetCapabilities", wgpuSurfaceGetCapabilities),
-    WG("wgpuSurfaceGetCurrentTexture", wgpuSurfaceGetCurrentTexture),
-    WG("wgpuSurfacePresent", wgpuSurfacePresent),
+    WG("wgpuSurfaceGetCurrentTexture", sombie_wgpuSurfaceGetCurrentTexture),
+    WG("wgpuSurfacePresent", sombie_wgpuSurfacePresent),
     WG("wgpuSurfaceRelease", wgpuSurfaceRelease),
     WG("wgpuTextureAddRef", wgpuTextureAddRef),
     WG("wgpuTextureCreateView", wgpuTextureCreateView),

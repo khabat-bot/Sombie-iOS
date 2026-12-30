@@ -26,6 +26,7 @@
 
 #if defined(__APPLE__)
 #include <sys/param.h>
+#include <sys/sysctl.h>
 #include <mach-o/dyld.h>
 #endif
 
@@ -875,8 +876,20 @@ long sombie_sysconf(int name) {
         case 30: case 39: case 29: return sysconf(_SC_PAGESIZE);
         case 60: case 84: return sysconf(_SC_NPROCESSORS_ONLN);
         case 83: return sysconf(_SC_NPROCESSORS_CONF);
-        case 85: return sysconf(_SC_PHYS_PAGES);
-        case 86: return sysconf(_SC_PHYS_PAGES) / 2;
+        case 85: case 98: {
+            uint64_t mem = 0;
+            size_t len = sizeof(mem);
+            if (sysctlbyname("hw.memsize", &mem, &len, NULL, 0) == 0 && mem > 0) {
+                long ps = sysconf(_SC_PAGESIZE);
+                if (ps <= 0) ps = 16384;
+                return (long)(mem / (uint64_t)ps);
+            }
+            return sysconf(_SC_PHYS_PAGES);
+        }
+        case 86: case 99: {
+            long total = sombie_sysconf(98);
+            return total > 0 ? (total * 3) / 4 : total;
+        }
         default: set_bionic_errno(22); return -1;
     }
 #else
@@ -1271,6 +1284,30 @@ typedef struct pt_node {
 #define PT_BUCKETS 512
 static pt_node *g_pt_buckets[PT_BUCKETS];
 static pthread_mutex_t g_pt_lock = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_pt_gen = 1;
+#define PT_CACHE_SIZE 16
+typedef struct { void *key; void *val; unsigned gen; } pt_cache_entry;
+static __thread pt_cache_entry g_mtx_cache[PT_CACHE_SIZE];
+static __thread pt_cache_entry g_cond_cache[PT_CACHE_SIZE];
+static __thread pt_cache_entry g_rw_cache[PT_CACHE_SIZE];
+static void pt_gen_bump(void) { __atomic_add_fetch(&g_pt_gen, 1, __ATOMIC_RELEASE); }
+static unsigned pt_cache_index(void *key) {
+    uintptr_t v = (uintptr_t)key;
+    v ^= v >> 4; v *= 2654435761u;
+    return (unsigned)(v & (PT_CACHE_SIZE - 1));
+}
+static void *pt_cache_get(pt_cache_entry *cache, void *key) {
+    unsigned gen = __atomic_load_n(&g_pt_gen, __ATOMIC_ACQUIRE);
+    pt_cache_entry *e = &cache[pt_cache_index(key)];
+    if (e->key == key && e->val && e->gen == gen) return e->val;
+    return NULL;
+}
+static void pt_cache_put(pt_cache_entry *cache, void *key, void *val) {
+    pt_cache_entry *e = &cache[pt_cache_index(key)];
+    e->key = key;
+    e->val = val;
+    e->gen = __atomic_load_n(&g_pt_gen, __ATOMIC_ACQUIRE);
+}
 
 static unsigned pt_bucket(void *key) {
     uintptr_t v = (uintptr_t)key;
@@ -1383,9 +1420,13 @@ static void thread_map_remove_locked(long tid) {
 
 static long current_bionic_tid(void) {
 #if defined(__APPLE__)
+    static __thread long tid_cache = 0;
+    if (tid_cache) return tid_cache;
     uint64_t tid = 0;
     pthread_threadid_np(NULL, &tid);
-    return (long)(uint32_t)tid;
+    tid_cache = (long)(uint32_t)tid;
+    if (!tid_cache) tid_cache = 1;
+    return tid_cache;
 #else
     return (long)(intptr_t)pthread_self();
 #endif
@@ -1520,6 +1561,7 @@ int sombie_pthread_mutex_init(void *mutex, const void *attr) {
     if (old) { pthread_mutex_destroy(&((bionic_mutex *)old)->m); free(old); }
     pt_insert_locked(mutex, bm);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     return 0;
 }
 
@@ -1527,11 +1569,14 @@ int sombie_pthread_mutex_destroy(void *mutex) {
     pthread_mutex_lock(&g_pt_lock);
     bionic_mutex *bm = (bionic_mutex *)pt_remove_locked(mutex);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     if (bm) { pthread_mutex_destroy(&bm->m); free(bm); }
     return 0;
 }
 
 static bionic_mutex *get_mutex(void *mutex) {
+    bionic_mutex *cached = (bionic_mutex *)pt_cache_get(g_mtx_cache, mutex);
+    if (cached) return cached;
     pthread_mutex_lock(&g_pt_lock);
     bionic_mutex *bm = (bionic_mutex *)pt_get_locked(mutex);
     if (!bm) {
@@ -1542,6 +1587,7 @@ static bionic_mutex *get_mutex(void *mutex) {
         }
     }
     pthread_mutex_unlock(&g_pt_lock);
+    if (bm) pt_cache_put(g_mtx_cache, mutex, bm);
     return bm;
 }
 
@@ -1571,9 +1617,12 @@ int sombie_pthread_cond_init(void *cond, const void *attr) {
     if (old) { pthread_cond_destroy(&((bionic_cond *)old)->c); free(old); }
     pt_insert_locked(cond, bc);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     return 0;
 }
 static bionic_cond *get_cond(void *cond) {
+    bionic_cond *cached = (bionic_cond *)pt_cache_get(g_cond_cache, cond);
+    if (cached) return cached;
     pthread_mutex_lock(&g_pt_lock);
     bionic_cond *bc = (bionic_cond *)pt_get_locked(cond);
     if (!bc) {
@@ -1581,12 +1630,14 @@ static bionic_cond *get_cond(void *cond) {
         if (bc) { pthread_cond_init(&bc->c, NULL); pt_insert_locked(cond, bc); }
     }
     pthread_mutex_unlock(&g_pt_lock);
+    if (bc) pt_cache_put(g_cond_cache, cond, bc);
     return bc;
 }
 int sombie_pthread_cond_destroy(void *cond) {
     pthread_mutex_lock(&g_pt_lock);
     bionic_cond *bc = (bionic_cond *)pt_remove_locked(cond);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     if (bc) { pthread_cond_destroy(&bc->c); free(bc); }
     return 0;
 }
@@ -1613,6 +1664,8 @@ int sombie_pthread_cond_broadcast(void *cond) {
 }
 
 static bionic_rwlock *get_rwlock(void *rw) {
+    bionic_rwlock *cached = (bionic_rwlock *)pt_cache_get(g_rw_cache, rw);
+    if (cached) return cached;
     pthread_mutex_lock(&g_pt_lock);
     bionic_rwlock *br = (bionic_rwlock *)pt_get_locked(rw);
     if (!br) {
@@ -1620,6 +1673,7 @@ static bionic_rwlock *get_rwlock(void *rw) {
         if (br) { pthread_rwlock_init(&br->r, NULL); pt_insert_locked(rw, br); }
     }
     pthread_mutex_unlock(&g_pt_lock);
+    if (br) pt_cache_put(g_rw_cache, rw, br);
     return br;
 }
 int sombie_pthread_rwlock_init(void *rw, const void *attr) {
@@ -1632,12 +1686,14 @@ int sombie_pthread_rwlock_init(void *rw, const void *attr) {
     if (old) { pthread_rwlock_destroy(&((bionic_rwlock *)old)->r); free(old); }
     pt_insert_locked(rw, br);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     return 0;
 }
 int sombie_pthread_rwlock_destroy(void *rw) {
     pthread_mutex_lock(&g_pt_lock);
     bionic_rwlock *br = (bionic_rwlock *)pt_remove_locked(rw);
     pthread_mutex_unlock(&g_pt_lock);
+    pt_gen_bump();
     if (br) { pthread_rwlock_destroy(&br->r); free(br); }
     return 0;
 }
