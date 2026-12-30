@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
+#import <objc/runtime.h>
 #include "sombie_internal.h"
 #include <TargetConditionals.h>
 
@@ -36,19 +37,6 @@
     layer.contentsScale = scale;
     layer.frame = self.bounds;
     layer.drawableSize = CGSizeMake(self.bounds.size.width * scale, self.bounds.size.height * scale);
-}
-
-@end
-
-@interface SombieOverlayWindow : UIWindow
-@end
-
-@implementation SombieOverlayWindow
-
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    (void)point;
-    (void)event;
-    return nil;
 }
 
 @end
@@ -138,209 +126,17 @@ int sombie_ios_is_device(void) {
 
 // ---- iPhone keyboard input -------------------------------------------------
 // The game uses SDL's text input API (SDL_StartTextInput and
-// SDL_StartTextInputWithProperties). SDL3 on iOS puts a hidden text field in
-// the SDL window; this controller adds a tiny visible text field in a small
-// key window of its own, makes it first responder so the iPhone keyboard
-// opens, and forwards typed text, backspace and return into SDL's event queue.
+// SDL_StartTextInputWithProperties). SDL3 on iOS owns a UITextField in the
+// SDL window and focuses it to open the iPhone keyboard. We make that field
+// visible with clear colours in the SDL window and focus it again if it is not
+// first responder, so SDL keeps handling text, backspace, return and keyboard
+// properties itself. Keeping everything in the SDL window avoids a second
+// window covering the keyboard or blocking touches.
 
-static const NSInteger kSombieTextFieldTag = 0x53424B42;
-
-@interface SombieTextInput : NSObject <UITextFieldDelegate>
-- (BOOL)isActive;
-- (void)setSdlWindow:(UIWindow *)window;
-- (UIWindow *)sdlWindow;
-- (BOOL)activateWithSdlWindow:(UIWindow *)sdlWindow;
-- (void)assertActive;
-- (void)deactivate;
-@end
-
-@implementation SombieTextInput {
-    UIWindow *_overlayWindow;
-    UITextField *_field;
-    NSString *_committed;
-    NSString *_obligate;
-    UIWindow *_sdlWindow;
-    BOOL _active;
-}
-
-+ (instancetype)shared {
-    static SombieTextInput *shared = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        shared = [[SombieTextInput alloc] init];
-    });
-    return shared;
-}
-
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _obligate = [@"" stringByPaddingToLength:64 withString:@" " startingAtIndex:0];
-        _committed = _obligate;
-        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-        [center addObserver:self selector:@selector(keyboardWillShow:) name:UIKeyboardWillShowNotification object:nil];
-        [center addObserver:self selector:@selector(keyboardWillHide:) name:UIKeyboardWillHideNotification object:nil];
-        [center addObserver:self selector:@selector(fieldChanged:) name:UITextFieldTextDidChangeNotification object:nil];
-    }
-    return self;
-}
-
-- (BOOL)isActive { return _active; }
-- (UIWindow *)sdlWindow { return _sdlWindow; }
-- (void)setSdlWindow:(UIWindow *)window { _sdlWindow = window; }
-
-- (void)keyboardWillShow:(NSNotification *)note {
-    NSValue *value = note.userInfo[UIKeyboardFrameEndUserInfoKey];
-    CGRect r = value ? [value CGRectValue] : CGRectZero;
-    sombie_log("[kbd] keyboard will show (height %.0f) appState=%ld", (double)r.size.height, (long)[UIApplication sharedApplication].applicationState);
-}
-
-- (void)keyboardWillHide:(NSNotification *)note {
-    (void)note;
-    sombie_log("[kbd] keyboard will hide appState=%ld", (long)[UIApplication sharedApplication].applicationState);
-}
-
-- (void)createOverlayIfNeeded {
-    if (_overlayWindow) return;
-    SombieOverlayWindow *w = nil;
-    if (@available(iOS 13.0, *)) {
-        UIWindowScene *scene = _sdlWindow.windowScene;
-        if (!scene) {
-            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
-                if ([s isKindOfClass:[UIWindowScene class]]) {
-                    scene = (UIWindowScene *)s;
-                    if (s.activationState == UISceneActivationStateForegroundActive) break;
-                }
-            }
-        }
-        if (scene) {
-            w = [[SombieOverlayWindow alloc] initWithWindowScene:scene];
-            w.frame = scene.coordinateSpace.bounds;
-        }
-    }
-    if (!w) w = [[SombieOverlayWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
-    w.windowLevel = UIWindowLevelAlert + 1;
-    w.backgroundColor = [UIColor clearColor];
-    w.opaque = NO;
-    UIViewController *vc = [[UIViewController alloc] initWithNibName:nil bundle:nil];
-    vc.view.frame = w.bounds;
-    vc.view.backgroundColor = [UIColor clearColor];
-    w.rootViewController = vc;
-    _field = [[UITextField alloc] initWithFrame:CGRectMake(100, 100, 2, 2)];
-    _field.tag = kSombieTextFieldTag;
-    _field.delegate = self;
-    _field.hidden = NO;
-    _field.alpha = 1.0f;
-    _field.backgroundColor = [UIColor clearColor];
-    _field.textColor = [UIColor clearColor];
-    _field.tintColor = [UIColor clearColor];
-    _field.autocorrectionType = UITextAutocorrectionTypeNo;
-    _field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _field.spellCheckingType = UITextSpellCheckingTypeNo;
-    _field.keyboardType = UIKeyboardTypeDefault;
-    _field.secureTextEntry = NO;
-    _field.enablesReturnKeyAutomatically = NO;
-    _field.textContentType = nil;
-    _field.text = _obligate;
-    _committed = _obligate;
-    [vc.view addSubview:_field];
-    _overlayWindow = w;
-}
-
-- (void)resetState {
-    _field.text = _obligate;
-    _committed = _obligate;
-}
-
-- (BOOL)activateWithSdlWindow:(UIWindow *)sdlWindow {
-    if (sdlWindow) _sdlWindow = sdlWindow;
-    [self createOverlayIfNeeded];
-    [_overlayWindow makeKeyAndVisible];
-    BOOL ok = [_field becomeFirstResponder];
-    _active = ok;
-    sombie_log("[kbd] overlay field firstResponder=%d keyWindow=%d fieldWindow=%d fieldScene=%p isFirst=%d appState=%ld",
-               ok ? 1 : 0, _overlayWindow.isKeyWindow ? 1 : 0, _field.window ? 1 : 0,
-               _field.window ? (__bridge void *)(_field.window.windowScene) : NULL,
-               _field.isFirstResponder ? 1 : 0, (long)[UIApplication sharedApplication].applicationState);
-    return ok;
-}
-
-- (void)assertActive {
-    if (!_active) return;
-    [self createOverlayIfNeeded];
-    if (!_overlayWindow.isKeyWindow) [_overlayWindow makeKeyAndVisible];
-    if (!_field.isFirstResponder) {
-        BOOL ok = [_field becomeFirstResponder];
-        sombie_log("[kbd] re-focus overlay field=%d", ok ? 1 : 0);
-    }
-}
-
-- (void)deactivate {
-    if (_field) {
-        if (_field.isFirstResponder) [_field resignFirstResponder];
-        [self resetState];
-    }
-    if (_overlayWindow) _overlayWindow.hidden = YES;
-    if (_sdlWindow) [_sdlWindow makeKeyAndVisible];
-    _active = NO;
-}
-
-- (void)textFieldDidBeginEditing:(UITextField *)textField {
-    (void)textField;
-    sombie_log("[kbd] field did begin editing");
-}
-
-- (void)textFieldDidEndEditing:(UITextField *)textField {
-    (void)textField;
-    sombie_log("[kbd] field did end editing");
-}
-
-- (BOOL)textField:(UITextField *)textField shouldChangeCharactersInRange:(NSRange)range replacementString:(NSString *)string {
-    (void)range;
-    if (textField.markedTextRange == nil && string.length == 0 && textField.text.length < 16) {
-        [self resetState];
-    }
-    return YES;
-}
-
-- (BOOL)textFieldShouldReturn:(UITextField *)textField {
-    (void)textField;
-    sombie_sdl_input_return();
-    return YES;
-}
-
-- (void)fieldChanged:(NSNotification *)note {
-    if (!_field || note.object != _field) return;
-    if (_field.markedTextRange != nil) return;
-    NSString *text = _field.text ?: @"";
-    NSUInteger compareLength = MIN(text.length, _committed.length);
-    NSUInteger matchLength = 0;
-    while (matchLength < compareLength &&
-           [_committed characterAtIndex:matchLength] == [text characterAtIndex:matchLength]) {
-        matchLength++;
-    }
-    if (matchLength < _committed.length) {
-        const char *removed = [[_committed substringFromIndex:matchLength] UTF8String];
-        size_t deleteLength = 0;
-        for (const unsigned char *p = (const unsigned char *)removed; p && *p; p++) {
-            if ((*p & 0xC0) != 0x80) deleteLength++;
-        }
-        while (deleteLength > 0) {
-            sombie_sdl_input_backspace();
-            deleteLength--;
-        }
-    }
-    if (matchLength < text.length) {
-        NSString *pending = [text substringFromIndex:matchLength];
-        sombie_sdl_input_text([pending UTF8String]);
-    }
-    _committed = text;
-}
-
-@end
+static UIWindow *g_sombie_sdl_window = nil;
 
 static UITextField *sombie_find_sdl_field(UIView *view) {
-    if ([view isKindOfClass:[UITextField class]] && view.tag != kSombieTextFieldTag) {
+    if ([view isKindOfClass:[UITextField class]]) {
         return (UITextField *)view;
     }
     for (UIView *sub in view.subviews) {
@@ -348,24 +144,6 @@ static UITextField *sombie_find_sdl_field(UIView *view) {
         if (f) return f;
     }
     return nil;
-}
-
-static void sombie_prepare_sdl_text_field(UIWindow *sdl) {
-    UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
-    if (!field) return;
-    field.hidden = NO;
-    field.alpha = 1.0f;
-    field.backgroundColor = [UIColor clearColor];
-    field.textColor = [UIColor clearColor];
-    field.tintColor = [UIColor clearColor];
-    CGRect frame = field.frame;
-    if (frame.size.width < 1 || frame.size.height < 1) {
-        field.frame = CGRectMake(4, 4, 2, 2);
-    }
-    sombie_log("[kbd] prepared SDL text field %p hidden=%d alpha=%.2f frame=%d,%d %dx%d",
-               (__bridge void *)field, field.hidden ? 1 : 0, (double)field.alpha,
-               (int)field.frame.origin.x, (int)field.frame.origin.y,
-               (int)field.frame.size.width, (int)field.frame.size.height);
 }
 
 static NSArray<UIWindow *> *sombie_all_windows(void) {
@@ -389,73 +167,117 @@ static void sombie_on_main(dispatch_block_t block) {
     else dispatch_sync(dispatch_get_main_queue(), block);
 }
 
+static void sombie_log_keyboard_notifications(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        [center addObserverForName:UIKeyboardWillShowNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            CGRect r = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+            sombie_log("[kbd] keyboard will show height=%.0f appState=%ld",
+                       (double)r.size.height, (long)[UIApplication sharedApplication].applicationState);
+        }];
+        [center addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            sombie_log("[kbd] keyboard will hide appState=%ld", (long)[UIApplication sharedApplication].applicationState);
+        }];
+        [center addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            CGRect r = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+            sombie_log("[kbd] keyboard did show height=%.0f", (double)r.size.height);
+        }];
+        [center addObserverForName:UIKeyboardDidHideNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            sombie_log("[kbd] keyboard did hide");
+        }];
+    });
+}
+
+static UITextField *sombie_prepare_sdl_text_field(UIWindow *sdl) {
+    UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
+    if (!field) return nil;
+    field.hidden = NO;
+    field.alpha = 1.0f;
+    field.backgroundColor = [UIColor clearColor];
+    field.textColor = [UIColor clearColor];
+    field.tintColor = [UIColor clearColor];
+    CGRect frame = field.frame;
+    if (frame.size.width < 1 || frame.size.height < 1) {
+        field.frame = CGRectMake(4, 4, 2, 2);
+    }
+    return field;
+}
+
 void sombie_ios_keyboard_before_start(void *uiwindow_handle) {
     sombie_on_main(^{
-        SombieTextInput *ti = [SombieTextInput shared];
+        sombie_log_keyboard_notifications();
         UIWindow *sdl = (__bridge UIWindow *)uiwindow_handle;
-        if (!sdl) sdl = [ti sdlWindow];
-        if (sdl) [ti setSdlWindow:sdl];
+        if (sdl) g_sombie_sdl_window = sdl;
+        else sdl = g_sombie_sdl_window;
         UIWindow *key = nil;
         NSArray<UIWindow *> *wins = sombie_all_windows();
         for (UIWindow *w in wins) {
-            if (w.isKeyWindow) { key = w; break; }
+            if (w.isKeyWindow) key = w;
+            sombie_log("[kbd] window %p %s level=%.0f hidden=%d alpha=%.2f key=%d frame=%d,%d %dx%d",
+                       (__bridge void *)w, object_getClassName(w), (double)w.windowLevel,
+                       w.hidden ? 1 : 0, (double)w.alpha, w.isKeyWindow ? 1 : 0,
+                       (int)w.frame.origin.x, (int)w.frame.origin.y,
+                       (int)w.frame.size.width, (int)w.frame.size.height);
         }
         long sceneState = -1;
         for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
             sceneState = (long)sc.activationState;
             break;
         }
-        sombie_log("[kbd] start: scenes=%lu sceneState=%ld appState=%ld windows=%lu key=%p sdl=%p sdlScene=%p sdlKey=%d sdlHidden=%d active=%d",
+        sombie_log("[kbd] start: scenes=%lu sceneState=%ld appState=%ld windows=%lu key=%p sdl=%p sdlScene=%p sdlKey=%d sdlHidden=%d",
                    (unsigned long)[UIApplication sharedApplication].connectedScenes.count,
                    sceneState, (long)[UIApplication sharedApplication].applicationState,
                    (unsigned long)wins.count, (__bridge void *)key, (__bridge void *)sdl,
                    sdl ? (__bridge void *)(sdl.windowScene) : NULL,
-                   sdl ? (sdl.isKeyWindow ? 1 : 0) : -1, sdl ? (sdl.hidden ? 1 : 0) : -1,
-                   [ti isActive] ? 1 : 0);
-        if (![ti isActive] && sdl && !sdl.isKeyWindow) {
+                   sdl ? (sdl.isKeyWindow ? 1 : 0) : -1, sdl ? (sdl.hidden ? 1 : 0) : -1);
+        if (sdl && !sdl.isKeyWindow) {
             [sdl makeKeyAndVisible];
             sombie_log("[kbd] sdl window made key: key=%d hidden=%d",
                        sdl.isKeyWindow ? 1 : 0, sdl.hidden ? 1 : 0);
         }
-        if (![ti isActive]) sombie_prepare_sdl_text_field(sdl);
+        UITextField *field = sombie_prepare_sdl_text_field(sdl);
+        if (field) {
+            sombie_log("[kbd] prepared SDL text field %p hidden=%d alpha=%.2f frame=%d,%d %dx%d",
+                       (__bridge void *)field, field.hidden ? 1 : 0, (double)field.alpha,
+                       (int)field.frame.origin.x, (int)field.frame.origin.y,
+                       (int)field.frame.size.width, (int)field.frame.size.height);
+        } else {
+            sombie_log("[kbd] prepared SDL text field (none)");
+        }
     });
 }
 
 void sombie_ios_keyboard_after_start(void *uiwindow_handle) {
     sombie_on_main(^{
-        SombieTextInput *ti = [SombieTextInput shared];
         UIWindow *sdl = (__bridge UIWindow *)uiwindow_handle;
-        if (!sdl) sdl = [ti sdlWindow];
-        if (sdl) [ti setSdlWindow:sdl];
-        if ([ti isActive]) {
-            [ti assertActive];
-            return;
+        if (sdl) g_sombie_sdl_window = sdl;
+        else sdl = g_sombie_sdl_window;
+        UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
+        sombie_log("[kbd] after start: sdlKey=%d field=%p firstResponder=%d hidden=%d window=%d",
+                   sdl ? (sdl.isKeyWindow ? 1 : 0) : -1, (__bridge void *)field,
+                   field ? (field.isFirstResponder ? 1 : 0) : -1,
+                   field ? (field.hidden ? 1 : 0) : -1,
+                   field && field.window ? 1 : 0);
+        if (field && !field.isFirstResponder) {
+            if (sdl && !sdl.isKeyWindow) [sdl makeKeyAndVisible];
+            BOOL ok = [field becomeFirstResponder];
+            sombie_log("[kbd] SDL field becomeFirstResponder=%d", ok ? 1 : 0);
         }
-        UITextField *sdlField = sdl ? sombie_find_sdl_field(sdl) : nil;
-        sombie_log("[kbd] after start: sdlField=%p firstResponder=%d hidden=%d window=%d",
-                   (__bridge void *)sdlField,
-                   sdlField ? (sdlField.isFirstResponder ? 1 : 0) : -1,
-                   sdlField ? (sdlField.hidden ? 1 : 0) : -1,
-                   sdlField && sdlField.window ? 1 : 0);
-        if (sdlField) {
-            if (!sdlField.isFirstResponder) {
-                if (sdl && !sdl.isKeyWindow) [sdl makeKeyAndVisible];
-                BOOL ok = [sdlField becomeFirstResponder];
-                sombie_log("[kbd] SDL field becomeFirstResponder=%d key=%d",
-                           ok ? 1 : 0, sdl ? (sdl.isKeyWindow ? 1 : 0) : -1);
-            }
-        }
-        [ti activateWithSdlWindow:sdl];
     });
 }
 
 void sombie_ios_keyboard_stop(void *uiwindow_handle) {
     sombie_on_main(^{
-        SombieTextInput *ti = [SombieTextInput shared];
         UIWindow *sdl = (__bridge UIWindow *)uiwindow_handle;
-        if (!sdl) sdl = [ti sdlWindow];
-        if (sdl) [ti setSdlWindow:sdl];
-        sombie_log("[kbd] stop: active=%d", [ti isActive] ? 1 : 0);
-        [ti deactivate];
+        if (sdl) g_sombie_sdl_window = sdl;
+        else sdl = g_sombie_sdl_window;
+        UITextField *field = sdl ? sombie_find_sdl_field(sdl) : nil;
+        sombie_log("[kbd] stop: sdlKey=%d fieldFirstResponder=%d",
+                   sdl ? (sdl.isKeyWindow ? 1 : 0) : -1,
+                   field ? (field.isFirstResponder ? 1 : 0) : -1);
+        if (field && field.isFirstResponder) [field resignFirstResponder];
     });
 }
