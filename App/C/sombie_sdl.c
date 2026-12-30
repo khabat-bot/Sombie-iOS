@@ -207,7 +207,11 @@ static const sdl_sym g_sdl_syms[] = {
     SREAL(SDL_InitHapticRumble),
     SREAL(SDL_InitSubSystem),
     SREAL(SDL_LockProperties),
+#if defined(__APPLE__) && defined(__aarch64__)
+    SFN("SDL_Log", sombie_va_SDL_Log),
+#else
     SREAL(SDL_Log),
+#endif
     SREAL(SDL_OpenGamepad),
     SREAL(SDL_OpenHaptic),
     SREAL(SDL_OpenURL),

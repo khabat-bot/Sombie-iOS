@@ -57,6 +57,49 @@ void sombie_elf_free(sombie_elf *e);
 void sombie_elf_register_global(sombie_elf *e);
 void *sombie_resolve_symbol(const char *name, int *out_weak);
 
+// AAPCS64 varargs descriptor (Android) and bridge to Darwin varargs.
+typedef struct {
+    void *stack;
+    void *gr_top;
+    void *vr_top;
+    int32_t gr_offs;
+    int32_t vr_offs;
+} sombie_bionic_va;
+uint64_t sombie_va_gp(sombie_bionic_va *v);
+double sombie_va_fp(sombie_bionic_va *v);
+size_t sombie_va_marshal_printf(const char *fmt, sombie_bionic_va *src, void *dst, size_t cap);
+size_t sombie_va_marshal_scanf(const char *fmt, sombie_bionic_va *src, void *dst, size_t cap);
+FILE *sombie_file_actual(FILE *f);
+int sombie_open_mode(const char *path, int flags, unsigned int mode);
+int sombie_openat_mode(int dirfd, const char *path, int flags, unsigned int mode);
+int sombie_fcntl_arg(int fd, int cmd, uintptr_t arg);
+int sombie_ioctl_arg(int fd, unsigned long req, void *arg);
+long sombie_syscall_impl(long number, unsigned long a0, unsigned long a1, unsigned long a2,
+                         unsigned long a3, unsigned long a4, unsigned long a5);
+#if defined(__APPLE__) && defined(__aarch64__)
+int sombie_va_printf(const char *, ...);
+int sombie_va_fprintf(FILE *, const char *, ...);
+int sombie_va_sprintf(char *, const char *, ...);
+int sombie_va_snprintf(char *, size_t, const char *, ...);
+int sombie_va_fscanf(FILE *, const char *, ...);
+int sombie_va_sscanf(const char *, const char *, ...);
+int sombie_va_swprintf(wchar_t *, size_t, const wchar_t *, ...);
+int sombie_va_open(const char *, int, ...);
+int sombie_va_openat(int, const char *, int, ...);
+int sombie_va_fcntl(int, int, ...);
+int sombie_va_ioctl(int, unsigned long, ...);
+long sombie_va_syscall(long, ...);
+int sombie_va_android_log_print(int, const char *, const char *, ...);
+void *sombie_va_jni_CallObjectMethod(void *, void *, void *, ...);
+int sombie_va_jni_CallBooleanMethod(void *, void *, void *, ...);
+void sombie_va_jni_CallVoidMethod(void *, void *, void *, ...);
+int sombie_va_vfprintf(FILE *, const char *, void *);
+int sombie_va_vsnprintf(char *, size_t, const char *, void *);
+int sombie_va_vasprintf(char **, const char *, void *);
+int sombie_va_vsscanf(const char *, const char *, void *);
+int sombie_va___vsnprintf_chk(char *, size_t, int, size_t, const char *, void *);
+#endif
+
 // iOS 26 TXM JIT script protocol
 int sombie_jit26_txm_present(void);
 int sombie_jit26_begin(void);
@@ -76,6 +119,9 @@ int sombie_android_native_window_width(void);
 int sombie_android_native_window_height(void);
 const char *sombie_bionic_game_dir(void);
 const char *sombie_remap_game_path(const char *path, char *buf, size_t buflen);
+#if defined(__APPLE__) && defined(__aarch64__)
+void sombie_va_SDL_Log(const char *, ...);
+#endif
 void sombie_bionic_set_data_dir(const char *dir);
 
 // SDL compat + table

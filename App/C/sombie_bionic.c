@@ -124,6 +124,8 @@ static FILE *map_file(FILE *f) {
     }
 }
 
+FILE *sombie_file_actual(FILE *f) { return map_file(f); }
+
 // ---------------------------------------------------------------------------
 // Logging / android
 // ---------------------------------------------------------------------------
@@ -344,6 +346,18 @@ int sombie_sscanf(const char *s, const char *fmt, ...) {
     return r;
 }
 int sombie_vsscanf(const char *s, const char *fmt, va_list ap) { return vsscanf(s, fmt, ap); }
+int sombie_printf(const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    int r = vprintf(fmt, ap);
+    va_end(ap);
+    return r;
+}
+int sombie_sprintf(char *dst, const char *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    int r = vsprintf(dst, fmt, ap);
+    va_end(ap);
+    return r;
+}
 int sombie_snprintf(char *dst, size_t n, const char *fmt, ...) {
     va_list ap; va_start(ap, fmt);
     int r = vsnprintf(dst, n, fmt, ap);
@@ -411,29 +425,35 @@ static int darwin_flags_to_bionic(int dflags) {
 #endif
 }
 
-int sombie_open(const char *path, int flags, ...) {
+int sombie_open_mode(const char *path, int flags, unsigned int mode) {
     char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
-    mode_t mode = 0;
-    if (flags & (0x40 | 0x410000)) {
-        va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap);
-    }
-    int r = open(path, bionic_flags_to_darwin(flags), mode);
+    int r = open(path, bionic_flags_to_darwin(flags), (mode_t)mode);
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-int sombie_openat(int dirfd, const char *path, int flags, ...) {
-    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
-    mode_t mode = 0;
+int sombie_open(const char *path, int flags, ...) {
+    unsigned int mode = 0;
     if (flags & (0x40 | 0x410000)) {
-        va_list ap; va_start(ap, flags); mode = (mode_t)va_arg(ap, int); va_end(ap);
+        va_list ap; va_start(ap, flags); mode = (unsigned int)va_arg(ap, int); va_end(ap);
     }
+    return sombie_open_mode(path, flags, mode);
+}
+int sombie_openat_mode(int dirfd, const char *path, int flags, unsigned int mode) {
+    char pb[PATH_MAX]; path = sombie_remap_game_path(path, pb, sizeof(pb));
     int dfd = dirfd;
 #if defined(__APPLE__)
     if (dfd == -100) dfd = AT_FDCWD;
 #endif
-    int r = openat(dfd, path, bionic_flags_to_darwin(flags), mode);
+    int r = openat(dfd, path, bionic_flags_to_darwin(flags), (mode_t)mode);
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
+}
+int sombie_openat(int dirfd, const char *path, int flags, ...) {
+    unsigned int mode = 0;
+    if (flags & (0x40 | 0x410000)) {
+        va_list ap; va_start(ap, flags); mode = (unsigned int)va_arg(ap, int); va_end(ap);
+    }
+    return sombie_openat_mode(dirfd, path, flags, mode);
 }
 int sombie_close(int fd) { int r = close(fd); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
 ssize_t sombie_read(int fd, void *buf, size_t n) { ssize_t r = read(fd, buf, n); if (r < 0) sync_bionic_errno_from_darwin(); return r; }
@@ -542,11 +562,7 @@ int sombie_utimensat(int dirfd, const char *path, const struct timespec times[2]
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-int sombie_fcntl(int fd, int cmd, ...) {
-    va_list ap;
-    va_start(ap, cmd);
-    long arg = va_arg(ap, long);
-    va_end(ap);
+int sombie_fcntl_arg(int fd, int cmd, uintptr_t arg) {
 #if defined(__APPLE__)
     if (cmd == 3) { // F_GETFL
         int r = fcntl(fd, F_GETFL);
@@ -572,11 +588,18 @@ int sombie_fcntl(int fd, int cmd, ...) {
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
 }
-int sombie_ioctl(int fd, unsigned long req, ...) {
-    va_list ap; va_start(ap, req); void *arg = va_arg(ap, void *); va_end(ap);
+int sombie_fcntl(int fd, int cmd, ...) {
+    va_list ap; va_start(ap, cmd); uintptr_t arg = (uintptr_t)va_arg(ap, long); va_end(ap);
+    return sombie_fcntl_arg(fd, cmd, arg);
+}
+int sombie_ioctl_arg(int fd, unsigned long req, void *arg) {
     int r = ioctl(fd, req, arg);
     if (r < 0) sync_bionic_errno_from_darwin();
     return r;
+}
+int sombie_ioctl(int fd, unsigned long req, ...) {
+    va_list ap; va_start(ap, req); void *arg = va_arg(ap, void *); va_end(ap);
+    return sombie_ioctl_arg(fd, req, arg);
 }
 ssize_t sombie_sendfile(int out_fd, int in_fd, off_t *offset, size_t count) {
     off_t pos = offset ? *offset : 0;
@@ -1856,16 +1879,8 @@ int sombie_sem_getvalue(void *sem, int *sval) {
 // syscall() glue
 // ---------------------------------------------------------------------------
 
-long sombie_syscall(long number, ...) {
-    va_list ap;
-    va_start(ap, number);
-    unsigned long a0 = va_arg(ap, unsigned long);
-    unsigned long a1 = va_arg(ap, unsigned long);
-    unsigned long a2 = va_arg(ap, unsigned long);
-    unsigned long a3 = va_arg(ap, unsigned long);
-    unsigned long a4 = va_arg(ap, unsigned long);
-    unsigned long a5 = va_arg(ap, unsigned long);
-    va_end(ap);
+long sombie_syscall_impl(long number, unsigned long a0, unsigned long a1, unsigned long a2,
+                         unsigned long a3, unsigned long a4, unsigned long a5) {
     (void)a4; (void)a5;
     switch (number) {
         case 172: return (long)sombie_getpid(); // getpid
@@ -1900,6 +1915,19 @@ long sombie_syscall(long number, ...) {
             set_bionic_errno(38); // ENOSYS
             return -1;
     }
+}
+
+long sombie_syscall(long number, ...) {
+    va_list ap;
+    va_start(ap, number);
+    unsigned long a0 = va_arg(ap, unsigned long);
+    unsigned long a1 = va_arg(ap, unsigned long);
+    unsigned long a2 = va_arg(ap, unsigned long);
+    unsigned long a3 = va_arg(ap, unsigned long);
+    unsigned long a4 = va_arg(ap, unsigned long);
+    unsigned long a5 = va_arg(ap, unsigned long);
+    va_end(ap);
+    return sombie_syscall_impl(number, a0, a1, a2, a3, a4, a5);
 }
 
 // ---------------------------------------------------------------------------
@@ -2020,6 +2048,11 @@ static void sombie_sincosf(float x, float *s, float *c) { if (s) *s = sinf(x); i
 
 #define FN(ext, impl) { ext, (void *)(impl), 0 }
 #define DATA(ext, addr) { ext, (void *)(addr), 1 }
+#if defined(__APPLE__) && defined(__aarch64__)
+#define VAR_FN(ext, bridge, legacy) FN(ext, bridge)
+#else
+#define VAR_FN(ext, bridge, legacy) FN(ext, legacy)
+#endif
 
 typedef struct { const char *name; void *ptr; int is_data; } shim_sym;
 
@@ -2040,7 +2073,7 @@ static const shim_sym g_shim_syms[] = {
 
     // logging / android
     FN("__android_log_write", sombie___android_log_write),
-    FN("__android_log_print", sombie___android_log_print),
+    VAR_FN("__android_log_print", sombie_va_android_log_print, sombie___android_log_print),
     FN("android_set_abort_message", sombie_android_set_abort_message),
     FN("__system_property_get", sombie___system_property_get),
     FN("getauxval", sombie_getauxval),
@@ -2056,7 +2089,7 @@ static const shim_sym g_shim_syms[] = {
     FN("__write_chk", sombie___write_chk),
     FN("__fread_chk", sombie___fread_chk),
     FN("__fwrite_chk", sombie___fwrite_chk),
-    FN("__vsnprintf_chk", sombie___vsnprintf_chk),
+    VAR_FN("__vsnprintf_chk", sombie_va___vsnprintf_chk, sombie___vsnprintf_chk),
 
     // errno / C++ runtime
     FN("__errno", sombie___errno),
@@ -2091,15 +2124,17 @@ static const shim_sym g_shim_syms[] = {
     FN("fileno", sombie_fileno),
     FN("setvbuf", sombie_setvbuf),
     FN("ungetc", sombie_ungetc),
-    FN("fprintf", sombie_fprintf),
-    FN("vfprintf", sombie_vfprintf),
-    FN("fscanf", sombie_fscanf),
-    FN("sscanf", sombie_sscanf),
-    FN("vsscanf", sombie_vsscanf),
-    FN("snprintf", sombie_snprintf),
-    FN("vsnprintf", sombie_vsnprintf),
-    FN("vasprintf", sombie_vasprintf),
-    FN("swprintf", sombie_swprintf),
+    VAR_FN("printf", sombie_va_printf, sombie_printf),
+    VAR_FN("sprintf", sombie_va_sprintf, sombie_sprintf),
+    VAR_FN("fprintf", sombie_va_fprintf, sombie_fprintf),
+    VAR_FN("vfprintf", sombie_va_vfprintf, sombie_vfprintf),
+    VAR_FN("fscanf", sombie_va_fscanf, sombie_fscanf),
+    VAR_FN("sscanf", sombie_va_sscanf, sombie_sscanf),
+    VAR_FN("vsscanf", sombie_va_vsscanf, sombie_vsscanf),
+    VAR_FN("snprintf", sombie_va_snprintf, sombie_snprintf),
+    VAR_FN("vsnprintf", sombie_va_vsnprintf, sombie_vsnprintf),
+    VAR_FN("vasprintf", sombie_va_vasprintf, sombie_vasprintf),
+    VAR_FN("swprintf", sombie_va_swprintf, sombie_swprintf),
     FN("fputwc", sombie_fputwc),
     FN("getwc", sombie_getwc),
     FN("ungetwc", sombie_ungetwc),
@@ -2107,8 +2142,8 @@ static const shim_sym g_shim_syms[] = {
     FN("rename", sombie_rename),
 
     // file system
-    FN("open", sombie_open),
-    FN("openat", sombie_openat),
+    VAR_FN("open", sombie_va_open, sombie_open),
+    VAR_FN("openat", sombie_va_openat, sombie_openat),
     FN("close", sombie_close),
     FN("read", sombie_read),
     FN("write", sombie_write),
@@ -2154,8 +2189,8 @@ static const shim_sym g_shim_syms[] = {
     FN("statvfs64", sombie_statvfs),
     FN("pathconf", sombie_pathconf),
     FN("sysconf", sombie_sysconf),
-    FN("fcntl", sombie_fcntl),
-    FN("ioctl", sombie_ioctl),
+    VAR_FN("fcntl", sombie_va_fcntl, sombie_fcntl),
+    VAR_FN("ioctl", sombie_va_ioctl, sombie_ioctl),
     FN("sendfile", sombie_sendfile),
 
     // time
@@ -2182,7 +2217,7 @@ static const shim_sym g_shim_syms[] = {
     FN("_Exit", sombie__exit),
     FN("abort", sombie_abort),
     FN("prctl", sombie_prctl),
-    FN("syscall", sombie_syscall),
+    VAR_FN("syscall", sombie_va_syscall, sombie_syscall),
     FN("sigaction", sombie_sigaction),
     FN("signal", sombie_signal),
     FN("sigemptyset", sombie_sigemptyset),

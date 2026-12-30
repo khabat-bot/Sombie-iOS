@@ -244,6 +244,21 @@ static int parse_sig_args(const char *sig, int *kinds, int maxargs) {
     return n;
 }
 
+static void read_bionic_va_args(const fake_method *m, sombie_bionic_va *v, jvalue_compat *vals, int *argc) {
+    int kinds[8];
+    *argc = parse_sig_args(m->sig, kinds, 8);
+    for (int i = 0; i < *argc; i++) {
+        memset(&vals[i], 0, sizeof(vals[i]));
+        switch (kinds[i]) {
+            case 'L': vals[i].l = (void *)(uintptr_t)sombie_va_gp(v); break;
+            case 'I': vals[i].i = (int)sombie_va_gp(v); break;
+            case 'J': vals[i].j = (long long)sombie_va_gp(v); break;
+            case 'F': { double d = sombie_va_fp(v); vals[i].f = (float)d; break; }
+            case 'D': vals[i].d = sombie_va_fp(v); break;
+        }
+    }
+}
+
 static void read_va_args(const fake_method *m, va_list ap, jvalue_compat *vals, int *argc) {
     int kinds[8];
     *argc = parse_sig_args(m->sig, kinds, 8);
@@ -329,14 +344,13 @@ static void jni_CallVoidMethod(void *env, void *obj, void *mid, ...) {
     va_end(ap);
     dispatch_method(m, vals, argc, NULL, NULL);
 }
-static void jni_CallVoidMethodV(void *env, void *obj, void *mid, va_list args) {
+static void jni_CallVoidMethodV(void *env, void *obj, void *mid, void *ap_ptr) {
     (void)env; (void)obj;
     const fake_method *m = (const fake_method *)mid;
-    if (!m) return;
-    va_list ap; va_copy(ap, args);
+    if (!m || !ap_ptr) return;
+    sombie_bionic_va v = *(sombie_bionic_va *)ap_ptr;
     jvalue_compat vals[8]; int argc = 0;
-    read_va_args(m, ap, vals, &argc);
-    va_end(ap);
+    read_bionic_va_args(m, &v, vals, &argc);
     dispatch_method(m, vals, argc, NULL, NULL);
 }
 static void jni_CallVoidMethodA(void *env, void *obj, void *mid, const jvalue_compat *args) {
@@ -362,15 +376,14 @@ static int jni_CallBooleanMethod(void *env, void *obj, void *mid, ...) {
     }
     return result;
 }
-static int jni_CallBooleanMethodV(void *env, void *obj, void *mid, va_list args) {
+static int jni_CallBooleanMethodV(void *env, void *obj, void *mid, void *ap_ptr) {
     (void)env; (void)obj;
     const fake_method *m = (const fake_method *)mid;
     int result = 0;
-    if (m) {
-        va_list ap; va_copy(ap, args);
+    if (m && ap_ptr) {
+        sombie_bionic_va v = *(sombie_bionic_va *)ap_ptr;
         jvalue_compat vals[8]; int argc = 0;
-        read_va_args(m, ap, vals, &argc);
-        va_end(ap);
+        read_bionic_va_args(m, &v, vals, &argc);
         dispatch_method(m, vals, argc, &result, NULL);
     }
     return result;
@@ -400,15 +413,46 @@ static void *jni_CallObjectMethod(void *env, void *obj, void *mid, ...) {
     }
     return result;
 }
-static void *jni_CallObjectMethodV(void *env, void *obj, void *mid, va_list args) {
+static void *jni_CallObjectMethodV(void *env, void *obj, void *mid, void *ap_ptr) {
+    (void)env; (void)obj;
+    const fake_method *m = (const fake_method *)mid;
+    void *result = NULL;
+    if (m && ap_ptr) {
+        sombie_bionic_va v = *(sombie_bionic_va *)ap_ptr;
+        jvalue_compat vals[8]; int argc = 0;
+        read_bionic_va_args(m, &v, vals, &argc);
+        dispatch_method(m, vals, argc, NULL, &result);
+    }
+    return result;
+}
+
+// Handlers for the AAPCS64 variadic JNI thunks.
+void sombie_jni_h_CallVoidMethod(void *env, void *obj, void *mid, sombie_bionic_va *va) {
+    (void)env; (void)obj;
+    const fake_method *m = (const fake_method *)mid;
+    if (!m) return;
+    jvalue_compat vals[8]; int argc = 0;
+    read_bionic_va_args(m, va, vals, &argc);
+    dispatch_method(m, vals, argc, NULL, NULL);
+}
+int sombie_jni_h_CallBooleanMethod(void *env, void *obj, void *mid, sombie_bionic_va *va) {
+    (void)env; (void)obj;
+    const fake_method *m = (const fake_method *)mid;
+    int result = 0;
+    if (m) {
+        jvalue_compat vals[8]; int argc = 0;
+        read_bionic_va_args(m, va, vals, &argc);
+        dispatch_method(m, vals, argc, &result, NULL);
+    }
+    return result;
+}
+void *sombie_jni_h_CallObjectMethod(void *env, void *obj, void *mid, sombie_bionic_va *va) {
     (void)env; (void)obj;
     const fake_method *m = (const fake_method *)mid;
     void *result = NULL;
     if (m) {
-        va_list ap; va_copy(ap, args);
         jvalue_compat vals[8]; int argc = 0;
-        read_va_args(m, ap, vals, &argc);
-        va_end(ap);
+        read_bionic_va_args(m, va, vals, &argc);
         dispatch_method(m, vals, argc, NULL, &result);
     }
     return result;
@@ -438,16 +482,23 @@ void sombie_jni_init(sombie_sym_fn fn, void *ctx) {
     g_jni_table[25] = (void *)jni_NewLocalRef;
     g_jni_table[31] = (void *)jni_GetObjectClass;
     g_jni_table[33] = (void *)jni_GetMethodID;
+#if defined(__APPLE__) && defined(__aarch64__)
+    g_jni_table[34] = (void *)sombie_va_jni_CallObjectMethod;
+    g_jni_table[37] = (void *)sombie_va_jni_CallBooleanMethod;
+    g_jni_table[61] = (void *)sombie_va_jni_CallVoidMethod;
+    g_jni_table[141] = (void *)sombie_va_jni_CallVoidMethod;
+#else
     g_jni_table[34] = (void *)jni_CallObjectMethod;
+    g_jni_table[37] = (void *)jni_CallBooleanMethod;
+    g_jni_table[61] = (void *)jni_CallVoidMethod;
+    g_jni_table[141] = (void *)jni_CallVoidMethod;
+#endif
     g_jni_table[35] = (void *)jni_CallObjectMethodV;
     g_jni_table[36] = (void *)jni_CallObjectMethodA;
-    g_jni_table[37] = (void *)jni_CallBooleanMethod;
     g_jni_table[38] = (void *)jni_CallBooleanMethodV;
     g_jni_table[39] = (void *)jni_CallBooleanMethodA;
-    g_jni_table[61] = (void *)jni_CallVoidMethod;
     g_jni_table[62] = (void *)jni_CallVoidMethodV;
     g_jni_table[63] = (void *)jni_CallVoidMethodA;
-    g_jni_table[141] = (void *)jni_CallVoidMethod;
     g_jni_table[142] = (void *)jni_CallVoidMethodV;
     g_jni_table[143] = (void *)jni_CallVoidMethodA;
     g_jni_table[163] = (void *)jni_NewString;
