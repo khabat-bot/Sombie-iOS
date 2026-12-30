@@ -32,6 +32,10 @@ The loader then:
 - **wgpu**: the app links an iOS static build of wgpu-native 29.0.1.1 with the Metal and WGSL features. Small interposers add the Metal backend to the instance's backend mask and turn the game's Android-native-window surface request into a `CAMetalLayer` surface on the same view. Two optional pipeline-cache calls resolve to NULL as weak symbols.
 - **Audio**: AAudio is implemented over AudioToolbox's AudioQueue output (with a silent callback thread fallback and for input streams); OpenSL ES calls are stubs; the OpenSL interface symbols are present.
 
+## Text input and the keyboard
+
+The game asks for text input through SDL: its character name field, chat input and account fields call `SDL_StartTextInput` / `SDL_StartTextInputWithProperties`, set the input area and call `SDL_StopTextInput` when the field closes. The app wraps those calls, opens a small visible UIKit text field in its own key window, makes it first responder so the iPhone keyboard appears, and passes typed text, backspace and return to the game as SDL text and key events. The fake JNI environment answers `GetStaticMethodID` as well as `GetMethodID` so the Android `setImeText` call is handled.
+
 ## Logs
 
 The launcher shows the tail of the logs and has a Log sheet with Share:

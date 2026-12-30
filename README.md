@@ -8,7 +8,7 @@ This project brings the free Android build to the iPhone. It is separate from TM
 
 ## Status
 
-Steps 1 to 5 are done. The app imports the XAPK, loads the game's native libraries, gives the game the Android calls it needs and a Metal view. The GitHub Actions workflow builds the iOS libraries and the unsigned app, runs the simulator tests and publishes `Sombie-unsigned.ipa`. Step 6, running it on the phone, is next. This page is updated as the steps finish.
+Steps 1 to 6 are done on an iPhone. The app imports the XAPK, loads the game's native libraries, gives the game the Android calls it needs, a Metal view and iPhone text input, and runs Sombie from the menu into a character and the world. The GitHub Actions workflow builds the iOS libraries and the unsigned app, runs the simulator tests and publishes `Sombie-unsigned.ipa`.
 
 ## Steps
 
@@ -42,7 +42,7 @@ The native code is arm64, the CPU the iPhone uses, so no interpreter is needed. 
 The devs say the engine renders with WebGPU. On Android that goes through Vulkan. On iOS the app links wgpu-native built with Metal and turns the game's Android window surface into a Metal layer on the SDL window.
 
 - [x] Pick the graphics path from the Step 2 answer.
-- [ ] Draw the first frame on the phone.
+- [x] Draw the first frame on the phone.
 
 ### 5. The app shell
 
@@ -56,7 +56,7 @@ Replace the Java part with a small iOS launcher.
 
 Download `Sombie-unsigned.ipa` from the `sombie-unsigned-ipa` artifact of the `Build libraries and app` workflow run, sideload it with a free Apple ID (LiveContainer works too), turn StikDebug on for Sombie, import the Sombie XAPK in the app and tap Start Sombie. On iOS 26 with an A15/M2 or newer device (iPhone 15 and later), also select `universal.js` as the JIT launch Script in LiveContainer or StikDebug. The steps are in [docs/ios-app.md](docs/ios-app.md).
 
-- [ ] Build, read the log, add the missing pieces until the menu and the world show up.
+- [x] Build, read the log, add the missing pieces until the menu and the world show up.
 
 ## Credits
 
@@ -76,3 +76,4 @@ The Windows and Linux builds are 64-bit x86, so they would need a full PC emulat
 - 2026-12-29: Added the AAPCS64-to-Darwin variadic bridge for bionic printf/scanf/syscall/file calls and SDL_Log, and a TPIDR_EL0 stack-guard patch for the game libraries.
 - 2026-12-29: Added iOS 26 TXM JIT script support: the loader waits for StikDebug, gets prepared executable regions with `JIT26PrepareRegion`, writes the images through writable aliases and calls `JIT26Detach` before running initializers, so it works with `universal.js` in LiveContainer and StikDebug. The workflow caches the built SDL3 and wgpu-native libraries between runs.
 - 2026-12-29: Steps 3 to 5 built: the app imports the XAPK itself, loads `libc++_shared.so` and `libmain.so` with its ELF64 loader, serves the Android calls with the bionic shim, fake JNI, SDL3 and wgpu-native tables and the AAudio-over-AudioToolbox shim, and attaches a Metal layer to the SDL window. Billing is stubbed and `SOMBIE_SIGNIN_GATE=0` opens the demo path. The workflow builds SDL3 3.2.14 and wgpu-native 29.0.1.1 in [docs/libs.md](docs/libs.md), runs the simulator tests and publishes `Sombie-unsigned.ipa`. The same loader and shims ran the real `libmain.so` to boot confirmation in a desktop harness. What the app does is in [docs/ios-app.md](docs/ios-app.md).
+- 2026-12-30: Fixed the bionic `addrinfo` layout and socket flags so the game reaches its servers; the menu, account linking, character creation and the world work on the phone. Added iPhone text input: the loader wraps the SDL text input calls, opens a small UIKit text field so the keyboard appears and passes typed text, backspace and return to SDL, and the fake JNI answers `GetStaticMethodID` for `setImeText`.
