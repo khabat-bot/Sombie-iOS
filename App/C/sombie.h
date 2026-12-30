@@ -54,6 +54,9 @@ int sombie_ios_is_device(void);
 const char *sombie_ios_app_version(void);
 void sombie_ios_audio_session_activate(void);
 void sombie_set_render_scale(float scale);
+// Reports this refresh rate to the game's SDL display query so its own
+// frame cap and dynamic resolution follow it. 0 reports the real display.
+void sombie_set_monitor_hz(int hz);
 
 #ifdef __cplusplus
 }

@@ -66,11 +66,16 @@ static bool sombie_SDL_Init(SDL_InitFlags flags) {
 }
 
 static float g_sombie_render_scale = 0.75f;
+static int g_sombie_monitor_hz = 0;
 
 void sombie_set_render_scale(float scale) {
     if (!(scale > 0.25f)) scale = 1.0f;
     if (scale > 1.0f) scale = 1.0f;
     g_sombie_render_scale = scale;
+}
+
+void sombie_set_monitor_hz(int hz) {
+    g_sombie_monitor_hz = hz > 0 ? hz : 0;
 }
 
 static void sombie_scaled_window_pixels(SDL_Window *window, int *w, int *h) {
@@ -188,6 +193,17 @@ static bool sombie_SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h)
         if (h) *h = 0;
     }
     return ok;
+}
+
+static const SDL_DisplayMode *sombie_SDL_GetCurrentDisplayMode(SDL_DisplayID display) {
+    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(display);
+    if (!mode || g_sombie_monitor_hz <= 0) return mode;
+    static SDL_DisplayMode copy;
+    copy = *mode;
+    copy.refresh_rate = (float)g_sombie_monitor_hz;
+    copy.refresh_rate_numerator = g_sombie_monitor_hz;
+    copy.refresh_rate_denominator = 1;
+    return &copy;
 }
 
 static float sombie_SDL_GetWindowDisplayScale(SDL_Window *window) {
@@ -381,7 +397,7 @@ static const sdl_sym g_sdl_syms[] = {
     SCOMPAT("SDL_GetAndroidJNIEnv", sombie_compat_SDL_GetAndroidJNIEnv),
     SCOMPAT("SDL_GetAndroidSDKVersion", sombie_compat_SDL_GetAndroidSDKVersion),
     SREAL(SDL_GetClipboardText),
-    SREAL(SDL_GetCurrentDisplayMode),
+    SFN("SDL_GetCurrentDisplayMode", sombie_SDL_GetCurrentDisplayMode),
     SREAL(SDL_GetCurrentVideoDriver),
     SREAL(SDL_GetDefaultCursor),
     SREAL(SDL_GetDisplayForWindow),

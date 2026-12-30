@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.4"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "0.3.5"
+    CURRENT_PROJECT_VERSION: "8"
     DEVELOPMENT_TEAM: ""
 targets:
   Sombie:
@@ -40,8 +40,8 @@ targets:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Sombie
-        CFBundleShortVersionString: "0.3.4"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.3.5"
+        CFBundleVersion: "8"
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false

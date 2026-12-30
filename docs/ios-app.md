@@ -28,13 +28,20 @@ The loader then:
 
 - **Bionic libc shim**: forwards file, process, thread, socket and time calls to Darwin, translates bionic struct layouts and flags, maps Android's `/data/data/sombie.app/files` paths into the imported game folder, and provides Android-only names such as `__errno`, `__sF`, `getauxval`, `gettid`, and zlib/math entries. Sockets translate `sockaddr`, options and error codes; networking uses the same servers as the Android build. A variadic bridge converts AAPCS64 `printf`/`scanf`/`syscall`/`open`/`fcntl`/`ioctl`/`SDL_Log` calls into Darwin's stack-based variadic layout, including the `va_list` functions used by libc++.
 - **JNI**: a fake `JNIEnv` and `SombieActivity` object. Billing calls do nothing, `lastExitReason` is an empty string, `quitApp` exits, `restartAfterGpuLoss` is false and the Google sign-in bridge reports a failure. The demo path is used by setting `SOMBIE_SIGNIN_GATE=0` before the game starts, so the sign-in gate opens straight into the game.
-- **SDL3**: the app links an iOS static build of SDL 3.2.14. Wrappers switch to the game folder after `SDL_Init`, give SDL's window a `CAMetalLayer` view, answer SDL's Android window query with an `ANativeWindow` stand-in, and translate Android file paths in `SDL_IOFromFile`. Five Android-only SDL calls are answered by the compat table (JNI env and activity, internal storage path, Android SDK 33, permission request returns false).
+- **SDL3**: the app links an iOS static build of SDL 3.2.14. Wrappers switch to the game folder after `SDL_Init`, give SDL's window a `CAMetalLayer` view, answer SDL's Android window query with an `ANativeWindow` stand-in, and translate Android file paths in `SDL_IOFromFile`. The game sees the window in screen pixels, as it did on Android, and the app converts mouse, touch, safe-area and text-input positions to match; the app also reports the frame rate chosen in the launcher through `SDL_GetCurrentDisplayMode`. Five Android-only SDL calls are answered by the compat table (JNI env and activity, internal storage path, Android SDK 33, permission request returns false).
 - **wgpu**: the app links an iOS static build of wgpu-native 29.0.1.1 with the Metal and WGSL features. Small interposers add the Metal backend to the instance's backend mask and turn the game's Android-native-window surface request into a `CAMetalLayer` surface on the same view. Two optional pipeline-cache calls resolve to NULL as weak symbols.
-- **Audio**: AAudio is implemented over AudioToolbox's AudioQueue output (with a silent callback thread fallback and for input streams); OpenSL ES calls are stubs; the OpenSL interface symbols are present.
+- **Audio**: AAudio is implemented over AudioToolbox's AudioQueue output using Android's stream state values and 480-frame buffers, with the Playback audio session active and a silent callback thread fallback (also for input streams); OpenSL ES calls are stubs; the OpenSL interface symbols are present.
 
 ## Text input and the keyboard
 
 The game asks for text input through SDL: its character name field, chat input and account fields call `SDL_StartTextInput` / `SDL_StartTextInputWithProperties`, set the input area and call `SDL_StopTextInput` when the field closes. The app wraps those calls, makes SDL's own UIKit text field visible and first responder in the SDL window so the iPhone keyboard opens and stays open, and lets SDL deliver typed text, backspace and return to the game. The fake JNI environment answers `GetStaticMethodID` as well as `GetMethodID` so the Android `setImeText` call is handled.
+
+## Launcher settings
+
+The launcher has two settings that apply the next time the game starts:
+
+- **Graphics scale** sets the resolution of the game window and the 2D layer (interface and post effects). Lower values are faster and use less battery. The 3D world has its own 3D Resolution and Dynamic Resolution settings in the game's settings menu.
+- **Frame rate** tells the game which display refresh rate to use. Sombie targets 60 fps for its own frame cap and Dynamic Resolution, so 60 fps (the default) gives steadier frame times and lower heat on the iPhone's 120 Hz screen. 120 fps lets the game run at the full screen rate when the scene has room.
 
 ## Logs
 
@@ -42,6 +49,8 @@ The launcher shows the tail of the logs and has a Log sheet with Share:
 
 - `Documents/Sombie/sombie-loader.log` — loader, shim and SDL/wgpu wrapper messages.
 - `Application Support/Sombie/game/sombie-debug.log` — the game's own log, written through its stdout/stderr redirection.
+
+The loader also writes a `[perf]` line every 5 seconds with frame spacing, present time and texture wait time.
 
 Set `SOMBIE_STDERR_LOGS=1` (for example in the Xcode scheme) to also write loader messages to stderr.
 

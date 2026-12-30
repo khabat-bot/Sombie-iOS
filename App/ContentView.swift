@@ -126,6 +126,21 @@ struct ContentView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Frame rate")
+                    .font(.subheadline)
+                Picker("Frame rate", selection: Binding(
+                    get: { model.frameRate },
+                    set: { model.setFrameRate($0) }
+                )) {
+                    Text("60 fps").tag(60.0)
+                    Text("120 fps").tag(120.0)
+                }
+                .pickerStyle(.segmented)
+                Text("60 fps is Sombie's target and gives steadier frames. 120 fps can drop frames in heavy scenes. Takes effect the next time the game starts.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             Text("The game needs StikDebug enabled in the Sombie app (debugger attached for executable memory).")
                 .font(.caption)
                 .foregroundStyle(.secondary)

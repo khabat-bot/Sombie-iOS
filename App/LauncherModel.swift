@@ -15,6 +15,7 @@ final class LauncherModel: ObservableObject {
     @Published var alertMessage = ""
     @Published var showAlert = false
     @Published var renderScale = 0.75
+    @Published var frameRate = 60.0
 
     let fm = FileManager.default
 
@@ -37,7 +38,11 @@ final class LauncherModel: ObservableObject {
         if let saved = UserDefaults.standard.object(forKey: "renderScale") as? Double, saved > 0 {
             renderScale = saved
         }
+        if let saved = UserDefaults.standard.object(forKey: "frameRate") as? Double, saved > 0 {
+            frameRate = saved
+        }
         sombie_set_render_scale(Float(renderScale))
+        sombie_set_monitor_hz(Int32(frameRate))
         refreshState()
         refreshLog()
     }
@@ -136,9 +141,16 @@ final class LauncherModel: ObservableObject {
         sombie_set_render_scale(Float(value))
     }
 
+    func setFrameRate(_ value: Double) {
+        frameRate = value
+        UserDefaults.standard.set(value, forKey: "frameRate")
+        sombie_set_monitor_hz(Int32(value))
+    }
+
     func startGame() {
         guard imported, !gameRunning else { return }
         sombie_set_render_scale(Float(renderScale))
+        sombie_set_monitor_hz(Int32(frameRate))
         var probeMsg = [CChar](repeating: 0, count: 512)
         let probeOK: Int32 = probeMsg.withUnsafeMutableBufferPointer { bp in
             sombie_exec_probe(bp.baseAddress, bp.count)
