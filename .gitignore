@@ -1,0 +1,12 @@
+Deps/
+build/
+build-sim/
+Payload/
+DerivedData/
+*.ipa
+*.xcuserstate
+xcuserdata/
+App/Info.plist
+.DS_Store
+.build/
+deps/

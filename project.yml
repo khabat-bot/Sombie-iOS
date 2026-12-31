@@ -1,0 +1,114 @@
+name: Sombie
+options:
+  bundleIdPrefix: com.khabat
+  deploymentTarget:
+    iOS: "16.4"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.3.5"
+    CURRENT_PROJECT_VERSION: "8"
+    DEVELOPMENT_TEAM: ""
+targets:
+  Sombie:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+        excludes:
+          - "C/*.h"
+          - "Sombie-Bridging-Header.h"
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: Foundation.framework
+      - sdk: QuartzCore.framework
+      - sdk: Metal.framework
+      - sdk: CoreGraphics.framework
+      - sdk: CoreMotion.framework
+      - sdk: AVFoundation.framework
+      - sdk: AudioToolbox.framework
+      - sdk: CoreAudio.framework
+      - sdk: GameController.framework
+      - sdk: CoreHaptics.framework
+      - sdk: OpenGLES.framework
+      - sdk: CoreVideo.framework
+      - sdk: CoreMedia.framework
+      - sdk: CoreBluetooth.framework
+      - sdk: IOKit.framework
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Sombie
+        CFBundleShortVersionString: "0.3.5"
+        CFBundleVersion: "8"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: SombieSceneDelegate
+        UIRequiresFullScreen: true
+        UIRequiresPersistentWiFi: true
+        CADisableMinimumFrameDurationOnPhone: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UIStatusBarHidden: true
+        UIViewControllerBasedStatusBarAppearance: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiredDeviceCapabilities:
+          - arm64
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.khabat.sombie
+        PRODUCT_MODULE_NAME: Sombie
+        SWIFT_OBJC_BRIDGING_HEADER: App/Sombie-Bridging-Header.h
+        CLANG_ENABLE_OBJC_ARC: "YES"
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/Deps/include"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Deps/ios"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Deps/sim"
+        OTHER_LDFLAGS: "$(inherited) -lSDL3 -lwgpu_native -lz -liconv -framework UniformTypeIdentifiers -framework IOSurface -framework CoreText"
+        TARGETED_DEVICE_FAMILY: "1"
+        ENABLE_BITCODE: "NO"
+        SWIFT_SUPPRESS_WARNINGS: "NO"
+  SombieTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+        excludes:
+          - "SombieTests-Bridging-Header.h"
+    dependencies:
+      - target: Sombie
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.khabat.sombie.tests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Sombie.app/Sombie"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_OBJC_BRIDGING_HEADER: Tests/SombieTests-Bridging-Header.h
+        HEADER_SEARCH_PATHS: "$(inherited) $(SRCROOT)/App/C $(SRCROOT)/Deps/include"
+        OTHER_LDFLAGS: "$(inherited) -lz"
+        "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]": "$(inherited) $(SRCROOT)/Deps/ios"
+        "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]": "$(inherited) $(SRCROOT)/Deps/sim"
+schemes:
+  Sombie:
+    build:
+      targets:
+        Sombie: all
+        SombieTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - SombieTests
+    archive:
+      config: Release
